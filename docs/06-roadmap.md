@@ -46,7 +46,7 @@
 |---|---|---|---|
 | **S-1** | 本文档：工作板 | ✅ 完成 | — |
 | **S-2** | 单一产品名配置（显示名 / Bundle ID 前缀 / URL scheme / 网页标题 / MCP 服务名）+ 防硬编码测试 + 改名文档 | ✅ 完成 | — |
-| **S-3** | 账号与数据隔离（FR-ACC-01/02）：Supabase Auth（magic link + Sign in with Apple）、全表 RLS、API 与 MCP 校验 token 并按用户收敛查询、SQLite 保持本地优先 | ⬜ 未开始 | 建 Supabase 项目需 Dave |
+| **S-3** | 账号与数据隔离（FR-ACC-01/02）：Supabase Auth（magic link + Sign in with Apple）、全表 RLS、API 与 MCP 校验 token 并按用户收敛查询、SQLite 保持本地优先（步骤见 [`07-supabase-setup.md`](./07-supabase-setup.md)）| ✅ 代码完成 | ⏸ 建 Supabase 项目需 Dave |
 | **S-4** | Gemini 提取接入 ModelRouter：服务端持密钥、图片端点承接 Share Extension outbox、模型零工具权限、严格 schema、stub 兜底 | ⬜ 未开始 | Gemini API Key 需 Dave |
 | **S-5** | 评测框架：逐字段准确率、20 条合成样本、30+ 条注入用例，CI 在准确率 < 92% 或任一注入被突破时失败 | ⬜ 未开始 | 真实准确率跑分需 Key |
 | **S-6** | Expo config plugin（Share Extension / Widget / App Intents）+ `eas.json` 构建档位 | ⬜ 未开始 | 首次构建需 Expo + Apple 账号 |

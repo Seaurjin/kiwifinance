@@ -31,12 +31,21 @@ export interface SeedResult {
   accountIds: Record<'sgd' | 'savings' | 'cny' | 'jpy', string>;
 }
 
-export function seedDemo(store: LedgerStore, today: IsoDate): SeedResult {
+export interface SeedOptions {
+  /** Who the demo ledger belongs to. Defaults to the device-local owner. */
+  readonly ownerId?: string;
+}
+
+export function seedDemo(store: LedgerStore, today: IsoDate, options: SeedOptions = {}): SeedResult {
   const thisMonth = monthKey(today);
   const lastMonth = previousMonthKey(thisMonth);
   const cat = (ledgerId: string, slug: string) => `${ledgerId}:${slug}`;
 
-  const ledger = store.createLedger({ name: 'Personal', baseCurrency: 'SGD' });
+  const ledger = store.createLedger({
+    name: 'Personal',
+    baseCurrency: 'SGD',
+    ...(options.ownerId !== undefined ? { ownerId: options.ownerId } : {}),
+  });
   const id = ledger.id;
 
   const sgd = store.createAccount({ ledgerId: id, name: 'DBS Multiplier', type: 'debit', currency: 'SGD', openingBalanceMinor: 320_000 });

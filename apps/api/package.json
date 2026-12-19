@@ -8,6 +8,7 @@
     "dev": "node --experimental-transform-types --no-warnings src/main.ts"
   },
   "dependencies": {
+    "@kiwi/auth": "workspace:*",
     "@kiwi/brand": "workspace:*",
     "@kiwi/core": "workspace:*",
     "@kiwi/ledger": "workspace:*",

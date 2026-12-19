@@ -82,21 +82,44 @@ export type MetricCatalogueEntry = Pick<
   'id' | 'label' | 'unit' | 'returns' | 'description'
 >;
 
+/** How the client proves who is asking. */
+export interface KiwiClientOptions {
+  /**
+   * A bearer token, or a function returning the current one. A function is
+   * the useful shape: a session refreshes, and a client that captured the
+   * token once would keep sending the expired one.
+   */
+  readonly token?:
+    | string
+    | (() => string | null)
+    | (() => Promise<string | null>)
+    | undefined;
+  readonly fetch?: typeof fetch | undefined;
+}
+
 export class KiwiClient {
   readonly #baseUrl: string;
   readonly #fetch: typeof fetch;
+  readonly #token: () => string | null | Promise<string | null>;
 
-  constructor(baseUrl: string, fetchImpl: typeof fetch = globalThis.fetch) {
+  constructor(baseUrl: string, options: KiwiClientOptions = {}) {
     this.#baseUrl = baseUrl;
     // A browser's fetch must be called with the global as its receiver; held
     // as a bare field it throws "Illegal invocation" the first time it runs.
-    this.#fetch = fetchImpl.bind(globalThis);
+    this.#fetch = (options.fetch ?? globalThis.fetch).bind(globalThis);
+    const token = options.token;
+    this.#token = typeof token === 'function' ? token : () => token ?? null;
   }
 
   async #request<T>(path: string, init?: RequestInit): Promise<T> {
+    const token = await this.#token();
     const response = await this.#fetch(`${this.#baseUrl}${path}`, {
       ...init,
-      headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+      headers: {
+        'content-type': 'application/json',
+        ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+        ...(init?.headers ?? {}),
+      },
     });
 
     if (!response.ok) {
@@ -264,7 +287,14 @@ export class KiwiClient {
     return this.#request(`/api/ledgers/${ledgerId}/mcp-access`);
   }
 
-  exportUrl(ledgerId: string): string {
-    return `${this.#baseUrl}/api/ledgers/${ledgerId}/export.csv`;
+  /**
+   * A link the browser follows itself, so it cannot carry an Authorization
+   * header — the token rides in the query string instead. The API accepts it
+   * there for this one route only.
+   */
+  async exportUrl(ledgerId: string): Promise<string> {
+    const token = await this.#token();
+    const query = token === null ? '' : `?token=${encodeURIComponent(token)}`;
+    return `${this.#baseUrl}/api/ledgers/${ledgerId}/export.csv${query}`;
   }
 }

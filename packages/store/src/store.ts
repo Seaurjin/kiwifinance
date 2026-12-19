@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { convert, fxRate, money, type FxRateSource, type IsoDate } from '@kiwi/core';
 import {
+  LOCAL_OWNER,
   flattenSeedCategories,
   validateTransaction,
   type Account,
@@ -189,9 +190,16 @@ export class LedgerStore {
   // Setup
   // -------------------------------------------------------------------------
 
-  createLedger(input: { name: string; baseCurrency: string; reportingCurrency?: string | null }): Ledger {
+  createLedger(input: {
+    name: string;
+    baseCurrency: string;
+    reportingCurrency?: string | null;
+    /** Defaults to the device-local owner, so an offline ledger needs no account. */
+    ownerId?: string;
+  }): Ledger {
     const ledger: Ledger = {
       id: randomUUID(),
+      ownerId: input.ownerId ?? LOCAL_OWNER,
       name: input.name,
       baseCurrency: input.baseCurrency,
       reportingCurrency: input.reportingCurrency ?? null,
@@ -200,10 +208,17 @@ export class LedgerStore {
     };
     this.#db
       .prepare(
-        `INSERT INTO ledger (id, name, base_currency, reporting_currency, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO ledger (id, owner_id, name, base_currency, reporting_currency, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .run(ledger.id, ledger.name, ledger.baseCurrency, ledger.reportingCurrency, ledger.createdAt);
+      .run(
+        ledger.id,
+        ledger.ownerId,
+        ledger.name,
+        ledger.baseCurrency,
+        ledger.reportingCurrency,
+        ledger.createdAt,
+      );
     this.#seedCategories(ledger.id);
     return ledger;
   }
@@ -322,11 +337,19 @@ export class LedgerStore {
   // Reads
   // -------------------------------------------------------------------------
 
-  getLedger(id: string): Ledger | null {
+  /**
+   * `ownerId` is a filter, not a check that throws: a caller asking for
+   * somebody else's ledger is told it does not exist, which is the same
+   * answer it gets for an id that never existed. Distinguishing the two
+   * would leak which ids are real.
+   */
+  getLedger(id: string, ownerId?: string): Ledger | null {
     const row = this.#db.prepare(`SELECT * FROM ledger WHERE id = ? AND deleted_at IS NULL`).get(id) as Row | undefined;
     if (row === undefined) return null;
+    if (ownerId !== undefined && str(row['owner_id']) !== ownerId) return null;
     return {
       id: str(row['id']),
+      ownerId: str(row['owner_id']),
       name: str(row['name']),
       baseCurrency: str(row['base_currency']),
       reportingCurrency: nullableStr(row['reporting_currency']),
@@ -335,9 +358,53 @@ export class LedgerStore {
     };
   }
 
-  listLedgers(): Ledger[] {
-    const rows = this.#db.prepare(`SELECT id FROM ledger WHERE deleted_at IS NULL ORDER BY created_at`).all() as Row[];
+  listLedgers(ownerId?: string): Ledger[] {
+    const rows = (
+      ownerId === undefined
+        ? this.#db.prepare(`SELECT id FROM ledger WHERE deleted_at IS NULL ORDER BY created_at`).all()
+        : this.#db
+            .prepare(
+              `SELECT id FROM ledger WHERE owner_id = ? AND deleted_at IS NULL ORDER BY created_at`,
+            )
+            .all(ownerId)
+    ) as Row[];
     return rows.map((row) => this.getLedger(str(row['id']))!);
+  }
+
+  /**
+   * The owner of whatever a child id belongs to.
+   *
+   * Routes that take a transaction id rather than a ledger id — the trace
+   * sheet, an edit, a restore — need this: the id alone says nothing about
+   * who may touch it.
+   */
+  ownerOfLedger(ledgerId: string): string | null {
+    const row = this.#db
+      .prepare(`SELECT owner_id FROM ledger WHERE id = ? AND deleted_at IS NULL`)
+      .get(ledgerId) as Row | undefined;
+    return row === undefined ? null : str(row['owner_id']);
+  }
+
+  ownerOfTransaction(transactionId: string): string | null {
+    const row = this.#db
+      .prepare(
+        `SELECT l.owner_id AS owner_id
+           FROM txn t JOIN ledger l ON l.id = t.ledger_id
+          WHERE t.id = ?`,
+      )
+      .get(transactionId) as Row | undefined;
+    return row === undefined ? null : str(row['owner_id']);
+  }
+
+  ownerOfSavedReport(reportId: string): string | null {
+    const row = this.#db
+      .prepare(
+        `SELECT l.owner_id AS owner_id
+           FROM saved_report s JOIN ledger l ON l.id = s.ledger_id
+          WHERE s.id = ?`,
+      )
+      .get(reportId) as Row | undefined;
+    return row === undefined ? null : str(row['owner_id']);
   }
 
   listAccounts(ledgerId: string): Account[] {

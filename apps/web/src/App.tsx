@@ -15,10 +15,16 @@ import type { ScalarFact, SeriesFact } from '@kiwi/metrics';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarSeries, KpiRow, SeriesTable } from './components/Facts.tsx';
 import { AskBar } from './components/Ask.tsx';
+import { SignIn } from './components/SignIn.tsx';
+import { authApi, currentToken, sessionStore, signInConfigured } from './session.ts';
 import { CaptureBar } from './components/Capture.tsx';
 import { SourceDrawer, TraceDrawer, TransactionRows } from './components/Transactions.tsx';
 
-const client = new KiwiClient(import.meta.env['VITE_API_URL'] ?? '');
+// The token comes from the session when there is one, and from the
+// development token when there is no Supabase project. Either way the client
+// asks for it per request rather than holding it, so a refresh is invisible
+// from here.
+const client = new KiwiClient(import.meta.env['VITE_API_URL'] ?? '', { token: currentToken });
 
 const REPORT_TABS = [
   { id: 'monthly_review', label: 'This month' },
@@ -58,6 +64,7 @@ export default function App() {
   const [skill, setSkill] = useState<{ slug: string; files: Record<string, string> } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [signedIn, setSignedIn] = useState(!signInConfigured || sessionStore?.signedIn === true);
 
   const categoryNames = useMemo(
     () => new Map(categories.map((category) => [category.id, category.name])),
@@ -138,6 +145,19 @@ export default function App() {
     if (ledger !== null) await load(ledger.id, next);
   }
 
+  if (signInConfigured && !signedIn && authApi !== null && sessionStore !== null) {
+    return (
+      <SignIn
+        api={authApi}
+        store={sessionStore}
+        onSignedIn={() => {
+          setSignedIn(true);
+          window.location.reload();
+        }}
+      />
+    );
+  }
+
   if (loading) return <div className="app"><p className="spinner">Loading…</p></div>;
 
   if (error !== null) {
@@ -193,9 +213,17 @@ export default function App() {
               >
                 Export as Skill
               </button>
-              <a className="linkish" href={client.exportUrl(ledger.id)}>
+              <button
+                onClick={() => {
+                  // The URL carries a token that may need refreshing first,
+                  // so it is resolved on the click rather than rendered.
+                  void client.exportUrl(ledger.id).then((url) => {
+                    window.location.href = url;
+                  });
+                }}
+              >
                 Export CSV
-              </a>
+              </button>
             </>
           )}
         </nav>

@@ -15,6 +15,7 @@
     "types": ["vite/client"],
     "baseUrl": ".",
     "paths": {
+      "@kiwi/auth": ["../../packages/auth/src/index.ts"],
       "@kiwi/brand": ["../../packages/brand/src/index.ts"],
       "@kiwi/core": ["../../packages/core/src/index.ts"],
       "@kiwi/ledger": ["../../packages/ledger/src/index.ts"],

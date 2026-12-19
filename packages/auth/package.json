@@ -1,0 +1,11 @@
+{
+  "name": "@kiwi/auth",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Who is asking. Token verification for the API and the MCP server.",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "jose": "^5.9.6"
+  }
+}

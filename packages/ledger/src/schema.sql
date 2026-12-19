@@ -12,8 +12,12 @@ PRAGMA foreign_keys = ON;
 
 -- ---------------------------------------------------------------------------
 
+-- `owner_id` is the root of every access check: a child row's owner is its
+-- ledger's owner. 'local' means a device-only ledger with no account behind
+-- it, which is a supported state rather than a pending migration.
 CREATE TABLE IF NOT EXISTS ledger (
   id                  TEXT PRIMARY KEY,
+  owner_id            TEXT NOT NULL DEFAULT 'local',
   name                TEXT NOT NULL,
   base_currency       TEXT NOT NULL,
   reporting_currency  TEXT,
@@ -22,6 +26,8 @@ CREATE TABLE IF NOT EXISTS ledger (
   CHECK (length(base_currency) = 3),
   CHECK (reporting_currency IS NULL OR length(reporting_currency) = 3)
 );
+
+CREATE INDEX IF NOT EXISTS ledger_owner_idx ON ledger(owner_id) WHERE deleted_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS account (
   id                    TEXT PRIMARY KEY,

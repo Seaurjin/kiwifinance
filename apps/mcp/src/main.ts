@@ -4,14 +4,20 @@
  * Stateless Streamable HTTP: each request carries its own session, so the
  * server can be restarted or scaled without dropping a connection.
  *
- * Authentication here is a bearer token carrying scopes. Full OAuth 2.1 with
- * PKCE and dynamic client registration (FR-OPN-04) is the next step and needs a
- * deployed authorisation server; the scope model, the read-only default and the
- * audit trail — the parts that decide what an outside AI can actually do — are
- * in place and tested now.
+ * The bearer token is the same one the API takes — a Supabase session, or a
+ * local development token — and it decides two things: whose ledgers are
+ * reachable at all, and whether this connection may write. Scopes default to
+ * read, so a token that says nothing about them hands an outside model
+ * nothing beyond reading.
+ *
+ * Full OAuth 2.1 with PKCE and dynamic client registration (FR-OPN-04) is the
+ * next step and needs a deployed authorisation server. What decides what an
+ * outside AI can actually do — whose data, read or write, and a log of every
+ * call — is in place and tested now.
  */
 
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { AuthError, bearerToken, createVerifier } from '@kiwi/auth';
 import { LedgerStore, seedDemo } from '@kiwi/store';
 import { BRAND } from '@kiwi/brand';
 import Fastify from 'fastify';
@@ -21,39 +27,44 @@ import type { Scope, Session } from './tools.ts';
 
 const today = (): string => new Date().toISOString().slice(0, 10);
 
-const store = LedgerStore.open(process.env['KIWI_DB'] ?? ':memory:');
-const seeded = seedDemo(store, today());
+const DEMO_USER = process.env['KIWI_DEMO_USER'] ?? 'demo';
 
-/**
- * Demo tokens. A real deployment issues these from the OAuth flow, short-lived
- * and rotated; what matters structurally is that the scope travels with the
- * token and the write scope is a separate grant.
- */
-const TOKENS: Record<string, { client: string; scopes: Scope[] }> = {
-  [process.env['KIWI_READ_TOKEN'] ?? 'demo-read']: { client: 'demo-client', scopes: ['read'] },
-  [process.env['KIWI_WRITE_TOKEN'] ?? 'demo-write']: {
-    client: 'demo-client',
-    scopes: ['read', 'write'],
-  },
-};
+const store = LedgerStore.open(process.env['KIWI_DB'] ?? ':memory:');
+const seeded = seedDemo(store, today(), { ownerId: DEMO_USER });
+
+const verifier = createVerifier();
 
 const app = Fastify({ logger: false });
 
 app.post('/mcp', async (request, reply) => {
-  const header = request.headers.authorization ?? '';
-  const grant = TOKENS[header.replace(/^Bearer\s+/i, '')];
-
-  if (grant === undefined) {
-    return reply
+  const unauthorized = (message: string) =>
+    reply
       .status(401)
-      .header('www-authenticate', 'Bearer realm="kiwi", error="invalid_token"')
-      .send({ error: 'unauthorized' });
+      .header('www-authenticate', `Bearer realm="${BRAND.slug}", error="invalid_token"`)
+      .send({ error: 'unauthorized', message });
+
+  let user;
+  try {
+    user = await verifier.verify(bearerToken(request.headers.authorization));
+  } catch (error) {
+    return unauthorized(error instanceof AuthError ? error.message : 'Could not verify that token.');
+  }
+
+  // Which ledger: the one named, if it is theirs, or their first. A ledger
+  // that belongs to someone else is reported as missing, exactly as over the
+  // API — an outside model should not learn that an id is real.
+  const requested = (request.query as { ledger?: string } | undefined)?.ledger;
+  const ledger =
+    requested === undefined ? store.listLedgers(user.id)[0] : store.getLedger(requested, user.id);
+
+  if (ledger === undefined || ledger === null) {
+    return reply.status(404).send({ error: 'no_ledger', message: 'No ledger for this account.' });
   }
 
   const session: Session = {
-    ledgerId: seeded.ledgerId,
-    client: grant.client,
-    scopes: grant.scopes,
+    ledgerId: ledger.id,
+    client: user.email ?? user.id,
+    scopes: [...user.scopes] as Scope[],
     today,
   };
 
@@ -85,4 +96,8 @@ app.post('/mcp', async (request, reply) => {
 const port = Number(process.env['MCP_PORT'] ?? 8788);
 await app.listen({ port, host: '0.0.0.0' });
 console.log(`${BRAND.name} MCP on http://localhost:${port}/mcp  ledger=${seeded.ledgerId}`);
-console.log('Read-only token: demo-read   Read+write token: demo-write');
+console.log(`auth: ${verifier.describe}`);
+if (verifier.mode === 'local') {
+  console.log(`      read-only:  Bearer local:${DEMO_USER}`);
+  console.log(`      read+write: Bearer local:${DEMO_USER}:write`);
+}

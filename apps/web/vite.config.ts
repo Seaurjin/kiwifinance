@@ -22,6 +22,7 @@ export default defineConfig({
   plugins: [react(), brandTitle],
   resolve: {
     alias: {
+      '@kiwi/auth': pkg('auth'),
       '@kiwi/brand': pkg('brand'),
       '@kiwi/core': pkg('core'),
       '@kiwi/ledger': pkg('ledger'),

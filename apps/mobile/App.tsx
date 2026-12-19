@@ -38,7 +38,10 @@ const API_URL =
   process.env['EXPO_PUBLIC_API_URL'] ??
   (Platform.OS === 'ios' ? 'http://localhost:8787' : 'http://10.0.2.2:8787');
 
-const client = new KiwiClient(API_URL);
+// As on the web: a development token until there is a session to carry.
+const client = new KiwiClient(API_URL, {
+  token: process.env['EXPO_PUBLIC_API_TOKEN'] ?? 'local:demo',
+});
 
 const TABS = [
   { id: 'monthly_review', label: 'This month' },

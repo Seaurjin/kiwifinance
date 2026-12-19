@@ -8,7 +8,14 @@
  */
 
 import cors from '@fastify/cors';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import {
+  AuthError,
+  bearerToken,
+  createVerifier,
+  type AuthUser,
+  type TokenVerifier,
+} from '@kiwi/auth';
 import { minorUnitsPerMajor, period as makePeriod, monthOf, type IsoDate } from '@kiwi/core';
 import { LedgerInvariantError, type Transaction } from '@kiwi/ledger';
 import { defaultRegistry } from '@kiwi/metrics';
@@ -31,6 +38,21 @@ import {
 } from '@kiwi/report-spec';
 import { DuplicateCaptureError, LedgerStore, type NewTransaction } from '@kiwi/store';
 
+/**
+ * The caller, attached by the authentication hook.
+ *
+ * It is optional on the type and required by `userOf`, so a handler that
+ * forgets to ask fails loudly rather than reading somebody else's ledger.
+ */
+declare module 'fastify' {
+  interface FastifyRequest {
+    kiwiUser?: AuthUser;
+  }
+}
+
+/** Open to anyone: no ledger behind them, nothing to scope. */
+const PUBLIC_PATHS = new Set(['/health']);
+
 export interface ServerOptions {
   readonly store: LedgerStore;
   /** Injected so tests and the demo are reproducible. */
@@ -42,6 +64,12 @@ export interface ServerOptions {
    * here once a provider key exists, and nothing else in the API changes.
    */
   readonly planner?: Planner;
+  /**
+   * Who is asking. Defaults to whatever the environment configures —
+   * Supabase in production, local development tokens otherwise. Tests pass
+   * their own so two users can exist without a Supabase project.
+   */
+  readonly verifier?: TokenVerifier;
 }
 
 interface LedgerParams {
@@ -60,6 +88,35 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   app.register(cors, { origin: true });
 
   const planner: Planner = options.planner ?? new TemplatePlanner();
+  const verifier: TokenVerifier = options.verifier ?? createVerifier();
+
+  /**
+   * Every request but `/health` carries a user, and every query below is
+   * scoped to it (FR-ACC-02). Doing it in a hook rather than per route means
+   * a new route is protected by default: forgetting the check is impossible,
+   * because there is no check to forget.
+   */
+  app.addHook('onRequest', async (request, reply) => {
+    const path = request.url.split('?')[0] ?? '';
+    if (request.method === 'OPTIONS' || PUBLIC_PATHS.has(path)) return;
+    try {
+      // The CSV export is a link the browser follows on its own, so it cannot
+      // carry a header. Only that one route accepts a token in the query
+      // string, and only because the alternative is no export at all. Tokens
+      // in URLs reach server logs and browser history: when sessions get
+      // short-lived this should become a one-time download link.
+      const token =
+        path.endsWith('/export.csv') && request.headers.authorization === undefined
+          ? String((request.query as { token?: unknown } | undefined)?.token ?? '')
+          : bearerToken(request.headers.authorization);
+      request.kiwiUser = await verifier.verify(token);
+    } catch (error) {
+      const authError =
+        error instanceof AuthError ? error : new AuthError('invalid', 'Could not verify that token.');
+      return reply.status(401).send({ error: `auth_${authError.code}`, message: authError.message });
+    }
+    return;
+  });
 
   // Domain errors carry the status they deserve; everything else is a 500.
   app.setErrorHandler((error, _request, reply) => {
@@ -71,6 +128,9 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     }
     if (error instanceof QuestionEmptyError) {
       return reply.status(400).send({ error: 'question_empty', message: error.message });
+    }
+    if (error instanceof AuthError) {
+      return reply.status(401).send({ error: `auth_${error.code}`, message: error.message });
     }
     if (error instanceof LedgerInvariantError) {
       return reply.status(422).send({ error: error.code, message: error.message });
@@ -84,14 +144,37 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     return reply.status(500).send({ error: 'internal', message });
   });
 
-  function requireLedger(ledgerId: string) {
-    const ledger = store.getLedger(ledgerId);
-    if (ledger === null) {
-      const error = new Error(`No ledger ${ledgerId}.`) as Error & { statusCode: number };
-      error.statusCode = 404;
-      throw error;
+  function userOf(request: FastifyRequest): AuthUser {
+    if (request.kiwiUser === undefined) {
+      throw new AuthError('missing', 'This endpoint needs an Authorization header.');
     }
+    return request.kiwiUser;
+  }
+
+  function notFound(what: string): Error & { statusCode: number } {
+    const error = new Error(what) as Error & { statusCode: number };
+    error.statusCode = 404;
+    return error;
+  }
+
+  /**
+   * Somebody else's ledger is reported as missing rather than forbidden.
+   * Telling an outsider that an id exists but is not theirs is already more
+   * than they should learn from asking.
+   */
+  function requireLedger(ledgerId: string, request: FastifyRequest) {
+    const ledger = store.getLedger(ledgerId, userOf(request).id);
+    if (ledger === null) throw notFound(`No ledger ${ledgerId}.`);
     return ledger;
+  }
+
+  /** The same rule for a row reached by its own id rather than its ledger's. */
+  function requireOwnTransaction(id: string, request: FastifyRequest): Transaction {
+    const owner = store.ownerOfTransaction(id);
+    if (owner === null || owner !== userOf(request).id) throw notFound('No such transaction.');
+    const transaction = store.getTransaction(id);
+    if (transaction === null) throw notFound('No such transaction.');
+    return transaction;
   }
 
   function periodFromQuery(query: Record<string, unknown>): { from: IsoDate; to: IsoDate } {
@@ -105,10 +188,10 @@ export function buildServer(options: ServerOptions): FastifyInstance {
 
   app.get('/health', async () => ({ ok: true, today: options.today() }));
 
-  app.get('/api/ledgers', async () => ({ ledgers: store.listLedgers() }));
+  app.get('/api/ledgers', async (request) => ({ ledgers: store.listLedgers(userOf(request).id) }));
 
   app.get<{ Params: LedgerParams }>('/api/ledgers/:ledgerId', async (request) => {
-    const ledger = requireLedger(request.params.ledgerId);
+    const ledger = requireLedger(request.params.ledgerId, request);
     return {
       ledger,
       accounts: store.listAccounts(ledger.id),
@@ -118,14 +201,14 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   });
 
   app.get<{ Params: LedgerParams }>('/api/ledgers/:ledgerId/categories', async (request) => {
-    requireLedger(request.params.ledgerId);
+    requireLedger(request.params.ledgerId, request);
     return { categories: store.listCategories(request.params.ledgerId) };
   });
 
   app.get<{ Params: LedgerParams; Querystring: Record<string, string> }>(
     '/api/ledgers/:ledgerId/transactions',
     async (request) => {
-      requireLedger(request.params.ledgerId);
+      requireLedger(request.params.ledgerId, request);
       const { from, to, status, limit } = request.query;
       return {
         transactions: store.listTransactions(request.params.ledgerId, {
@@ -141,7 +224,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   app.post<{ Params: LedgerParams; Body: Omit<NewTransaction, 'ledgerId'> }>(
     '/api/ledgers/:ledgerId/transactions',
     async (request, reply) => {
-      requireLedger(request.params.ledgerId);
+      requireLedger(request.params.ledgerId, request);
       const body = request.body;
 
       // A rule hit is the fast path: no model, no cost, no latency.
@@ -164,12 +247,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   app.patch<{ Params: { id: string }; Body: Partial<Transaction> }>(
     '/api/transactions/:id',
     async (request) => {
-      const current = store.getTransaction(request.params.id);
-      if (current === null) {
-        const error = new Error('No such transaction.') as Error & { statusCode: number };
-        error.statusCode = 404;
-        throw error;
-      }
+      const current = requireOwnTransaction(request.params.id, request);
 
       const patch = request.body;
       const updated = store.updateTransaction(request.params.id, patch);
@@ -194,23 +272,21 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   );
 
   app.delete<{ Params: { id: string } }>('/api/transactions/:id', async (request) => {
+    requireOwnTransaction(request.params.id, request);
     store.softDeleteTransaction(request.params.id);
     return { ok: true, recoverable: true };
   });
 
   app.post<{ Params: { id: string } }>('/api/transactions/:id/restore', async (request) => {
+    // A soft-deleted row is still the owner's, so ownership resolves normally.
+    requireOwnTransaction(request.params.id, request);
     store.restoreTransaction(request.params.id);
     return { ok: true };
   });
 
   /** Everything behind one figure (FR-ANA-05, FR-CAP-09). */
   app.get<{ Params: { id: string } }>('/api/transactions/:id/trace', async (request) => {
-    const transaction = store.getTransaction(request.params.id);
-    if (transaction === null) {
-      const error = new Error('No such transaction.') as Error & { statusCode: number };
-      error.statusCode = 404;
-      throw error;
-    }
+    const transaction = requireOwnTransaction(request.params.id, request);
     return {
       transaction,
       provenance:
@@ -218,9 +294,26 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     };
   });
 
-  app.post<{ Body: { ids: string[] } }>('/api/transactions/lookup', async (request) => ({
-    transactions: store.getTransactions(request.body.ids ?? []),
-  }));
+  /**
+   * Drilling into a figure. The ids come from a fact set the caller was
+   * given, but they arrive from a client, so each one is checked rather than
+   * trusted: an id that is not theirs is dropped, not refused, because a
+   * refusal would confirm it exists.
+   */
+  app.post<{ Body: { ids: string[] } }>('/api/transactions/lookup', async (request) => {
+    const userId = userOf(request).id;
+    const owned = new Map<string, boolean>();
+    return {
+      transactions: store.getTransactions(request.body.ids ?? []).filter((transaction) => {
+        let isOwner = owned.get(transaction.ledgerId);
+        if (isOwner === undefined) {
+          isOwner = store.ownerOfLedger(transaction.ledgerId) === userId;
+          owned.set(transaction.ledgerId, isOwner);
+        }
+        return isOwner;
+      }),
+    };
+  });
 
   // -------------------------------------------------------------------------
   // Metrics and reports
@@ -236,7 +329,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   app.post<{ Params: LedgerParams; Body: unknown }>(
     '/api/ledgers/:ledgerId/reports/run',
     async (request) => {
-      requireLedger(request.params.ledgerId);
+      requireLedger(request.params.ledgerId, request);
       const factSet = executeSpec(request.body, {
         snapshot: store.loadSnapshot(request.params.ledgerId),
         today: options.today(),
@@ -253,7 +346,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   app.get<{ Params: LedgerParams & { reportId: string }; Querystring: Record<string, string> }>(
     '/api/ledgers/:ledgerId/reports/:reportId',
     async (request, reply) => {
-      const ledger = requireLedger(request.params.ledgerId);
+      const ledger = requireLedger(request.params.ledgerId, request);
       const report = standardReport(request.params.reportId);
       if (report === undefined) {
         return reply.status(404).send({
@@ -280,9 +373,15 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   app.get<{ Params: LedgerParams & { reportId: string } }>(
     '/api/ledgers/:ledgerId/reports/:reportId/skill',
     async (request, reply) => {
-      const ledger = requireLedger(request.params.ledgerId);
+      const ledger = requireLedger(request.params.ledgerId, request);
       const report = standardReport(request.params.reportId);
-      const saved = report === undefined ? store.getSavedReport(request.params.reportId) : null;
+      // A saved report is reached by its own id, so it needs the same
+      // ownership check a transaction does.
+      const saved =
+        report === undefined &&
+        store.ownerOfSavedReport(request.params.reportId) === userOf(request).id
+          ? store.getSavedReport(request.params.reportId)
+          : null;
 
       if (report === undefined && saved === null) {
         return reply.status(404).send({ error: 'unknown_report' });
@@ -312,7 +411,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   app.post<{ Params: LedgerParams; Body: { question?: string } }>(
     '/api/ledgers/:ledgerId/reports/plan',
     async (request) => {
-      const ledger = requireLedger(request.params.ledgerId);
+      const ledger = requireLedger(request.params.ledgerId, request);
       const snapshot = store.loadSnapshot(ledger.id);
 
       const plan = await planner.plan(request.body?.question ?? '', {
@@ -329,14 +428,14 @@ export function buildServer(options: ServerOptions): FastifyInstance {
 
   /** Reports the user, or their own AI over MCP, has saved (FR-ANA-08). */
   app.get<{ Params: LedgerParams }>('/api/ledgers/:ledgerId/saved-reports', async (request) => {
-    requireLedger(request.params.ledgerId);
+    requireLedger(request.params.ledgerId, request);
     return { reports: store.listSavedReports(request.params.ledgerId) };
   });
 
   app.post<{ Params: LedgerParams; Body: { name: string; spec: unknown } }>(
     '/api/ledgers/:ledgerId/saved-reports',
     async (request, reply) => {
-      requireLedger(request.params.ledgerId);
+      requireLedger(request.params.ledgerId, request);
       const spec = parseSpec(request.body.spec);
       const saved = store.saveReport({
         ledgerId: request.params.ledgerId,
@@ -354,7 +453,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
    * supervise rather than something they have to trust.
    */
   app.get<{ Params: LedgerParams }>('/api/ledgers/:ledgerId/mcp-access', async (request) => {
-    requireLedger(request.params.ledgerId);
+    requireLedger(request.params.ledgerId, request);
     return { entries: store.listMcpAccess(request.params.ledgerId, 50) };
   });
 
@@ -369,7 +468,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   app.post<{ Params: LedgerParams; Body: { text?: string } }>(
     '/api/ledgers/:ledgerId/capture/extract',
     async (request) => {
-      const ledger = requireLedger(request.params.ledgerId);
+      const ledger = requireLedger(request.params.ledgerId, request);
       const extractor = createStubExtractor({
         baseCurrency: ledger.baseCurrency,
         today: options.today(),
@@ -417,7 +516,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       }[];
     };
   }>('/api/ledgers/:ledgerId/capture/commit', async (request, reply) => {
-    const ledger = requireLedger(request.params.ledgerId);
+    const ledger = requireLedger(request.params.ledgerId, request);
     const body = request.body;
     const source = body.source ?? 'voice';
 
@@ -468,7 +567,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   // -------------------------------------------------------------------------
 
   app.get<{ Params: LedgerParams }>('/api/ledgers/:ledgerId/export.csv', async (request, reply) => {
-    requireLedger(request.params.ledgerId);
+    requireLedger(request.params.ledgerId, request);
     const rows = store.listTransactions(request.params.ledgerId, { limit: 100_000 });
     const header = [
       'id', 'date', 'kind', 'amount', 'currency', 'fx_rate', 'fx_rate_source', 'fx_as_of',

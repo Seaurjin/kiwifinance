@@ -58,7 +58,8 @@ Swapping in a real provider is a routing-table change; nothing above it moves.
 ## The MCP server
 
 `pnpm dev:mcp` serves seven tools at `http://localhost:8788/mcp` over Streamable
-HTTP. Two demo tokens: `demo-read` and `demo-write`.
+HTTP. The bearer token is the one the API takes — a Supabase session, or a
+local development token: `local:demo` reads, `local:demo:write` also writes.
 
 ```
 kiwi_list_schema         read-only   accounts, categories, currencies, every
@@ -73,8 +74,11 @@ kiwi_save_report         WRITE       stores a spec to re-run
 
 Four things are enforced rather than documented:
 
-- **Read-only unless the owner says otherwise.** A write tool on a read-only
-  connection refuses and says why.
+- **Read-only unless the owner says otherwise.** Scopes default to read, so a
+  token that says nothing about them grants nothing beyond reading, and a
+  write tool on such a connection refuses and says why.
+- **One account's ledgers, never another's.** The token decides whose data is
+  reachable at all; a ledger id belonging to someone else reads as missing.
 - **Anything an outside AI writes waits for a human.** It goes to the
   confirmation queue and moves no figure until accepted.
 - **Every call is logged** — `store.recordMcpAccess` — and the log reads in

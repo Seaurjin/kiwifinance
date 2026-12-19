@@ -1,3 +1,4 @@
+import { createLocalVerifier } from '@kiwi/auth';
 import { LedgerStore, seedDemo } from '@kiwi/store';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -10,14 +11,38 @@ let store: LedgerStore;
 let ledgerId: string;
 let accountId: string;
 
+/** Every route but /health is scoped to a user, so the suite signs in as one. */
+const USER = 'user-a';
+const TOKEN = `local:${USER}`;
+
 beforeEach(async () => {
   store = LedgerStore.open(':memory:').withClock(() => '2026-03-21T00:00:00.000Z');
-  const seeded = seedDemo(store, TODAY);
+  const seeded = seedDemo(store, TODAY, { ownerId: USER });
   ledgerId = seeded.ledgerId;
   accountId = seeded.accountIds.sgd;
-  app = buildServer({ store, today: () => TODAY });
+  app = buildServer({ store, today: () => TODAY, verifier: createLocalVerifier() });
   await app.ready();
 });
+
+/**
+ * `app.inject` with the signed-in user's token attached. The suite calls this
+ * rather than inject directly so that adding a route cannot accidentally be
+ * tested unauthenticated.
+ */
+interface Call {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  url: string;
+  payload?: unknown;
+  headers?: Record<string, string>;
+}
+
+const call = ({ method = 'GET', url, payload, headers }: Call) =>
+  app.inject({
+    method,
+    url,
+    headers: { authorization: `Bearer ${TOKEN}`, ...headers },
+    ...(payload === undefined ? {} : { payload: payload as object }),
+  });
 
 afterEach(async () => {
   await app.close();
@@ -29,17 +54,17 @@ const json = <T = Record<string, any>>(response: { payload: string }): T =>
 
 describe('health and discovery', () => {
   it('reports the injected day, not the wall clock', async () => {
-    expect(json(await app.inject({ url: '/health' }))).toEqual({ ok: true, today: TODAY });
+    expect(json(await call({ url: '/health' }))).toEqual({ ok: true, today: TODAY });
   });
 
   it('publishes the metric catalogue a planner or MCP client would read', async () => {
-    const body = json(await app.inject({ url: '/api/metrics' }));
+    const body = json(await call({ url: '/api/metrics' }));
     expect(body.metrics).toHaveLength(20);
     expect(body.metrics[0]).toHaveProperty('description');
   });
 
   it('lists the standard reports and says which are still waiting on metrics', async () => {
-    const body = json(await app.inject({ url: '/api/reports' }));
+    const body = json(await call({ url: '/api/reports' }));
     expect(body.standard.map((r: { id: string }) => r.id)).toContain('monthly_review');
     expect(body.standard.map((r: { id: string }) => r.id)).toContain('subscription_audit');
     expect(body.pending).toEqual([]);
@@ -48,15 +73,15 @@ describe('health and discovery', () => {
 
 describe('transactions', () => {
   it('lists the month and hides pending rows when asked for confirmed', async () => {
-    const all = json(await app.inject({ url: `/api/ledgers/${ledgerId}/transactions` }));
+    const all = json(await call({ url: `/api/ledgers/${ledgerId}/transactions` }));
     const confirmed = json(
-      await app.inject({ url: `/api/ledgers/${ledgerId}/transactions?status=confirmed` }),
+      await call({ url: `/api/ledgers/${ledgerId}/transactions?status=confirmed` }),
     );
     expect(all.transactions.length).toBeGreaterThan(confirmed.transactions.length);
   });
 
   it('applies a learned rule when none is given, without calling a model', async () => {
-    const response = await app.inject({
+    const response = await call({
       method: 'POST',
       url: `/api/ledgers/${ledgerId}/transactions`,
       payload: {
@@ -73,7 +98,7 @@ describe('transactions', () => {
   });
 
   it('rejects an invalid row with 422 and the invariant that failed', async () => {
-    const response = await app.inject({
+    const response = await call({
       method: 'POST',
       url: `/api/ledgers/${ledgerId}/transactions`,
       payload: { accountId, kind: 'expense', date: '2026-03-14', amountMinor: 500, currency: 'SGD' },
@@ -84,7 +109,7 @@ describe('transactions', () => {
 
   it('turns a correction into a rule for next time', async () => {
     const created = json(
-      await app.inject({
+      await call({
         method: 'POST',
         url: `/api/ledgers/${ledgerId}/transactions`,
         payload: {
@@ -96,7 +121,7 @@ describe('transactions', () => {
 
     expect(created.categoryId).toBeNull();
 
-    await app.inject({
+    await call({
       method: 'PATCH',
       url: `/api/transactions/${created.id}`,
       payload: { categoryId: `${ledgerId}:restaurants` },
@@ -106,11 +131,11 @@ describe('transactions', () => {
   });
 
   it('deletes recoverably and says so', async () => {
-    const id = json(await app.inject({ url: `/api/ledgers/${ledgerId}/transactions` })).transactions[0].id;
-    const deleted = await app.inject({ method: 'DELETE', url: `/api/transactions/${id}` });
+    const id = json(await call({ url: `/api/ledgers/${ledgerId}/transactions` })).transactions[0].id;
+    const deleted = await call({ method: 'DELETE', url: `/api/transactions/${id}` });
     expect(json(deleted)).toEqual({ ok: true, recoverable: true });
 
-    await app.inject({ method: 'POST', url: `/api/transactions/${id}/restore` });
+    await call({ method: 'POST', url: `/api/transactions/${id}/restore` });
     expect(store.getTransaction(id)?.deletedAt).toBeNull();
   });
 
@@ -119,7 +144,7 @@ describe('transactions', () => {
       .listTransactions(ledgerId, { limit: 100 })
       .find((t) => t.merchantName === 'JAL')!;
 
-    const body = json(await app.inject({ url: `/api/transactions/${jal.id}/trace` }));
+    const body = json(await call({ url: `/api/transactions/${jal.id}/trace` }));
     expect(body.provenance.kind).toBe('screenshot');
     expect(body.provenance.ref).toBe('demo/jal-boarding.png');
     expect(body.provenance.extractedBy).toBe('stub-extractor@0');
@@ -135,7 +160,7 @@ describe('transactions', () => {
 
 describe('reports', () => {
   it('runs a standard report and returns the same figures the metric tests assert', async () => {
-    const body = json(await app.inject({ url: `/api/ledgers/${ledgerId}/reports/monthly_review` }));
+    const body = json(await call({ url: `/api/ledgers/${ledgerId}/reports/monthly_review` }));
     const headline = body.factSet.blocks[0];
     expect(headline.facts[0].metric).toBe('expense_total');
     expect(headline.facts[0].value).toBe(47_456);
@@ -143,19 +168,19 @@ describe('reports', () => {
   });
 
   it('carries the comparison period alongside', async () => {
-    const body = json(await app.inject({ url: `/api/ledgers/${ledgerId}/reports/monthly_review` }));
+    const body = json(await call({ url: `/api/ledgers/${ledgerId}/reports/monthly_review` }));
     expect(body.factSet.comparisonPeriod).toBeDefined();
     expect(body.factSet.blocks[0].comparisonFacts[0].value).toBe(18_000);
   });
 
   it('names what is available when a report does not exist', async () => {
-    const response = await app.inject({ url: `/api/ledgers/${ledgerId}/reports/no_such_report` });
+    const response = await call({ url: `/api/ledgers/${ledgerId}/reports/no_such_report` });
     expect(response.statusCode).toBe(404);
     expect(json(response).available).toContain('monthly_review');
   });
 
   it('runs an ad-hoc spec', async () => {
-    const response = await app.inject({
+    const response = await call({
       method: 'POST',
       url: `/api/ledgers/${ledgerId}/reports/run`,
       payload: {
@@ -171,7 +196,7 @@ describe('reports', () => {
   });
 
   it('rejects an invented metric with 422 and the offending path', async () => {
-    const response = await app.inject({
+    const response = await call({
       method: 'POST',
       url: `/api/ledgers/${ledgerId}/reports/run`,
       payload: {
@@ -188,7 +213,7 @@ describe('reports', () => {
 
 describe('planning a report from a question', () => {
   const plan = (question: string) =>
-    app.inject({
+    call({
       method: 'POST',
       url: `/api/ledgers/${ledgerId}/reports/plan`,
       payload: { question },
@@ -228,7 +253,7 @@ describe('planning a report from a question', () => {
 
   it('hands back a spec that can be saved and re-run', async () => {
     const planned = json(await plan('unusual spending this month'));
-    const saved = await app.inject({
+    const saved = await call({
       method: 'POST',
       url: `/api/ledgers/${ledgerId}/saved-reports`,
       payload: { name: planned.plan.spec.title, spec: planned.plan.spec },
@@ -239,7 +264,7 @@ describe('planning a report from a question', () => {
 
 describe('capture', () => {
   it('splits one sentence into several drafts', async () => {
-    const response = await app.inject({
+    const response = await call({
       method: 'POST',
       url: `/api/ledgers/${ledgerId}/capture/extract`,
       payload: { text: 'lunch 35, taxi 22, water 3' },
@@ -254,7 +279,7 @@ describe('capture', () => {
 
   it('reads a currency symbol and a zero-decimal currency correctly', async () => {
     const body = json(
-      await app.inject({
+      await call({
         method: 'POST',
         url: `/api/ledgers/${ledgerId}/capture/extract`,
         payload: { text: 'ramen 1200 JPY, coffee ¥28' },
@@ -265,7 +290,7 @@ describe('capture', () => {
   });
 
   it('commits drafts with provenance, and parks the unsure ones for review', async () => {
-    const response = await app.inject({
+    const response = await call({
       method: 'POST',
       url: `/api/ledgers/${ledgerId}/capture/commit`,
       payload: {
@@ -291,7 +316,7 @@ describe('capture', () => {
 describe('opening the ledger up', () => {
   it('packages a report as a Skill that runs somewhere else', async () => {
     const body = json(
-      await app.inject({ url: `/api/ledgers/${ledgerId}/reports/monthly_review/skill` }),
+      await call({ url: `/api/ledgers/${ledgerId}/reports/monthly_review/skill` }),
     );
 
     expect(body.bundle.slug).toBe('monthly-review');
@@ -310,7 +335,7 @@ describe('opening the ledger up', () => {
   });
 
   it('saves a report and refuses one that could never run', async () => {
-    const good = await app.inject({
+    const good = await call({
       method: 'POST',
       url: `/api/ledgers/${ledgerId}/saved-reports`,
       payload: {
@@ -325,14 +350,14 @@ describe('opening the ledger up', () => {
     });
     expect(good.statusCode).toBe(201);
 
-    const bad = await app.inject({
+    const bad = await call({
       method: 'POST',
       url: `/api/ledgers/${ledgerId}/saved-reports`,
       payload: { name: 'Broken', spec: { version: 1, title: 'B', period: {}, blocks: [] } },
     });
     expect(bad.statusCode).toBe(422);
 
-    const listed = json(await app.inject({ url: `/api/ledgers/${ledgerId}/saved-reports` }));
+    const listed = json(await call({ url: `/api/ledgers/${ledgerId}/saved-reports` }));
     expect(listed.reports).toHaveLength(1);
     expect(listed.reports[0].name).toBe('My cross-border view');
   });
@@ -347,7 +372,7 @@ describe('opening the ledger up', () => {
       rowCount: 218,
     });
 
-    const body = json(await app.inject({ url: `/api/ledgers/${ledgerId}/mcp-access` }));
+    const body = json(await call({ url: `/api/ledgers/${ledgerId}/mcp-access` }));
     expect(body.entries).toHaveLength(1);
     expect(body.entries[0]).toMatchObject({ client: 'claude-desktop', scope: 'read', rowCount: 218 });
   });
@@ -355,7 +380,7 @@ describe('opening the ledger up', () => {
 
 describe('export', () => {
   it('serves CSV with no paywall, in major units, with the FX columns', async () => {
-    const response = await app.inject({ url: `/api/ledgers/${ledgerId}/export.csv` });
+    const response = await call({ url: `/api/ledgers/${ledgerId}/export.csv` });
     expect(response.statusCode).toBe(200);
     expect(response.headers['content-type']).toMatch(/text\/csv/);
 

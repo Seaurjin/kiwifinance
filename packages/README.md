@@ -5,6 +5,8 @@ no IO, no clock and no network, which is what lets the whole layer be tested
 without an API key and makes a report reproducible.
 
 ```
+@kiwi/brand         the product's name, in one file
+@kiwi/auth          who is asking · sessions · scopes
 @kiwi/core          money · currency · FX · calendar periods
 @kiwi/ledger        entities · invariants · SQL schema · seed categories · golden dataset
 @kiwi/metrics       the metric registry — the only producer of numbers
@@ -38,7 +40,7 @@ swapped or a provider added without touching a figure.
 
 ```bash
 pnpm install
-pnpm test        # 273 tests
+pnpm test        # 374 tests
 pnpm typecheck
 ```
 

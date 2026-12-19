@@ -20,8 +20,27 @@ export type Instant = string;
 // Ledger
 // ---------------------------------------------------------------------------
 
+/**
+ * The owner of a ledger that belongs to a device rather than an account.
+ *
+ * Local-first is not a slogan here: the SQLite ledger works with no account
+ * at all, and those rows are owned by this constant. Signing in later adopts
+ * them rather than migrating them.
+ */
+export const LOCAL_OWNER = 'local';
+
 export interface Ledger {
   readonly id: Id;
+  /**
+   * Who this ledger belongs to (FR-ACC-02). Every other table reaches its
+   * owner through here, which is why a child row never carries one: one
+   * place to check, one place to get wrong.
+   *
+   * `LOCAL_OWNER` for a ledger that lives only on a device and has no
+   * account behind it — local-first means that is a real state, not a
+   * half-migrated one.
+   */
+  readonly ownerId: Id;
   readonly name: string;
   /**
    * The currency every figure is reported in by default. Frozen onto each

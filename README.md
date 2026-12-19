@@ -12,7 +12,7 @@ AI 原生的个人财务数据层。
 
 ## 当前状态
 
-**确定性内核 + 前后端 + MCP Server + 自然语言 Planner 已就位**（273 个测试，typecheck 干净）。
+**确定性内核 + 前后端 + MCP Server + 自然语言 Planner + 账号隔离已就位**（374 个测试，typecheck 干净）。
 
 详细步骤见 **[`docs/05-how-to-run.md`](docs/05-how-to-run.md)**。
 
@@ -39,6 +39,8 @@ pnpm dev:mcp    # MCP Server on :8788/mcp
 | **MCP Server** | ✅ `@kiwi/mcp`，7 个工具，真实协议联调通过 |
 | Skill 导出 | ✅ 报表 → agentskills.io 规范的三文件包 |
 | **自然语言报表** | ✅ `@kiwi/planner`（一句话 → Report Spec → 引擎算数；中英文；无 Key 可跑） |
+| **账号与数据隔离** | ✅ `@kiwi/auth`（token 校验 + 会话续期 + 每接口按用户收敛；Postgres RLS schema 就绪）⏸ 需 Supabase 项目 |
+| **一处改名** | ✅ `@kiwi/brand`（改 `brand.json` 一个文件 + 跑测试即完成改名）|
 | MCP OAuth 2.1 + 动态注册 | ⬜ 需要部署授权服务器（当前为作用域 bearer token） |
 | 500+ 真实收据评测集 | ⬜ 需要真实票据素材 |
 | AI 提取 Spike + 准确率验证 | ⬜ 需要 API Key（当前走确定性 stub 提取器） |
@@ -51,6 +53,7 @@ pnpm dev:mcp    # MCP Server on :8788/mcp
 
 | 文档 | 内容 |
 |---|---|
+| **[`docs/07-supabase-setup.md`](docs/07-supabase-setup.md)** | 账号体系要 Dave 做的那几步：建项目、跑 RLS schema、打开两种登录 |
 | **[`docs/06-roadmap.md`](docs/06-roadmap.md)** | **Sprint 1 工作板** —— 已定决策（R-n）、任务与状态（S-n）、等 Dave 的账号与成本（W-n）|
 | **[`docs/05-how-to-run.md`](docs/05-how-to-run.md)** | **如何运行与测试** —— 网页版 5 分钟跑起来、测试、MCP 联调、iOS 真机与 TestFlight、常见问题 |
 | **[`docs/PRD.md`](docs/PRD.md)** | **产品需求文档 —— 需求的唯一真源。**编号化的功能/非功能需求、验收标准、发布计划、待决策项 |
@@ -70,6 +73,8 @@ packages/                                    apps/
   metrics       指标引擎 —— 唯一产数字的地方        mcp      远程 MCP Server
   report-spec   Spec 契约 · 执行器 · 守卫
   planner       一句话 → Report Spec
+  auth          谁在问 · 会话 · 作用域
+  brand         产品名（唯一来源）
   model-router  任务契约 · 双轨路由
   client        API 客户端 + 展示层（两端共用）
 ```

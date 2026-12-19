@@ -16,12 +16,14 @@
  *   - a month of prior data, so period-over-period has something to compare
  */
 
+import { LOCAL_OWNER } from './types.ts';
 import type { Account, Budget, Category, Ledger, LedgerSnapshot, Transaction } from './types.ts';
 
 const CREATED = '2026-03-01T00:00:00.000Z';
 
 export const DEMO_LEDGER: Ledger = {
   id: 'led-1',
+  ownerId: LOCAL_OWNER,
   name: 'Demo',
   baseCurrency: 'SGD',
   reportingCurrency: null,

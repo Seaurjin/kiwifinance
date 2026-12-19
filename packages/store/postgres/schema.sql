@@ -1,0 +1,329 @@
+-- Kiwi Finance — the synced ledger (Postgres, on Supabase).
+--
+-- The SQLite schema in @kiwi/ledger is the local-first copy and stays the
+-- source of truth for shape. This is the same shape in Postgres, plus the one
+-- thing a shared database needs and a single-user file does not: row-level
+-- security.
+--
+-- Two rules hold throughout.
+--
+--   1. **Every table has RLS enabled AND forced.** Enabling alone leaves the
+--      table's owning role exempt, which is exactly the role a careless
+--      server-side query runs as. `force` closes that.
+--
+--   2. **Ownership is reached through the ledger.** Only `ledger` carries an
+--      owner; every other table proves itself by its `ledger_id`. One place
+--      to check means one place to get wrong, and `rls.test.ts` fails the
+--      build if a table is ever added without a policy.
+--
+-- The service role bypasses RLS by design (Supabase grants it `bypassrls`).
+-- It is for migrations and for the FX cache writer, never for serving a user
+-- request: a request runs as the user, under these policies.
+
+-- ---------------------------------------------------------------------------
+-- Tables
+-- ---------------------------------------------------------------------------
+
+create table if not exists ledger (
+  id                  uuid primary key default gen_random_uuid(),
+  owner_id            uuid not null references auth.users(id) on delete cascade,
+  name                text not null,
+  base_currency       char(3) not null,
+  reporting_currency  char(3),
+  created_at          timestamptz not null default now(),
+  deleted_at          timestamptz
+);
+
+create index if not exists ledger_owner_idx on ledger(owner_id) where deleted_at is null;
+
+create table if not exists account (
+  id                    uuid primary key default gen_random_uuid(),
+  ledger_id             uuid not null references ledger(id) on delete cascade,
+  name                  text not null,
+  type                  text not null check (type in ('cash','debit','credit','savings')),
+  currency              char(3) not null,
+  opening_balance_minor bigint not null default 0,
+  archived_at           timestamptz,
+  deleted_at            timestamptz
+);
+
+create index if not exists account_by_ledger on account(ledger_id) where deleted_at is null;
+
+-- `ledger_id` is nullable: a null row is a shared starter category, readable
+-- by everyone and writable by no one.
+create table if not exists category (
+  id         uuid primary key default gen_random_uuid(),
+  ledger_id  uuid references ledger(id) on delete cascade,
+  parent_id  uuid references category(id),
+  name       text not null,
+  kind       text not null check (kind in ('expense','income')),
+  essential  boolean not null default false,
+  deleted_at timestamptz
+);
+
+create index if not exists category_by_parent on category(parent_id) where deleted_at is null;
+
+create table if not exists merchant (
+  id                  uuid primary key default gen_random_uuid(),
+  ledger_id           uuid not null references ledger(id) on delete cascade,
+  normalized_name     text not null,
+  display_name        text not null,
+  default_category_id uuid references category(id),
+  deleted_at          timestamptz
+);
+
+create unique index if not exists merchant_unique_name
+  on merchant(ledger_id, normalized_name) where deleted_at is null;
+
+create table if not exists provenance (
+  id           uuid primary key default gen_random_uuid(),
+  ledger_id    uuid not null references ledger(id) on delete cascade,
+  kind         text not null check (kind in ('screenshot','photo','email','api','voice','bank')),
+  ref          text not null,
+  captured_at  timestamptz not null,
+  extracted_by text,
+  deleted_at   timestamptz
+);
+
+create index if not exists provenance_by_ledger on provenance(ledger_id) where deleted_at is null;
+
+create table if not exists txn (
+  id                uuid primary key default gen_random_uuid(),
+  ledger_id         uuid not null references ledger(id) on delete cascade,
+  account_id        uuid not null references account(id),
+  kind              text not null
+                      check (kind in ('expense','income','transfer','fx_trade','adjustment')),
+  date              date not null,
+
+  -- Frozen FX columns. Written once, never recomputed (FR-LED-01/02/03).
+  -- `numeric` rather than float for the rate: a stored base amount has to be
+  -- reproducible from it exactly.
+  amount_minor      bigint not null,
+  currency          char(3) not null,
+  fx_rate           numeric(20, 10) not null check (fx_rate > 0),
+  fx_rate_source    text not null
+                      check (fx_rate_source in ('card_statement','ecb','provider','manual')),
+  fx_as_of          date not null,
+  base_amount_minor bigint not null,
+  base_currency     char(3) not null,
+
+  category_id       uuid references category(id),
+  merchant_id       uuid references merchant(id),
+  merchant_name     text,
+  note              text,
+  tags              jsonb not null default '[]'::jsonb,
+
+  link_id           uuid,
+  parent_id         uuid references txn(id),
+
+  source            text not null
+                      check (source in ('manual','screenshot','photo','voice','email','api','bank')),
+  source_hash       text,
+  ai_confidence     real check (ai_confidence is null or (ai_confidence between 0 and 1)),
+  provenance_id     uuid references provenance(id),
+  status            text not null default 'confirmed'
+                      check (status in ('confirmed','pending_review')),
+
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now(),
+  deleted_at        timestamptz,
+
+  constraint txn_expense_sign check (kind <> 'expense' or amount_minor <= 0),
+  constraint txn_income_sign  check (kind <> 'income'  or amount_minor >= 0),
+  constraint txn_same_currency_rate
+    check (currency <> base_currency or (fx_rate = 1 and amount_minor = base_amount_minor)),
+  constraint txn_linked_pairs
+    check (kind not in ('transfer','fx_trade') or link_id is not null)
+);
+
+create index if not exists txn_by_date     on txn(ledger_id, date)        where deleted_at is null;
+create index if not exists txn_by_category on txn(ledger_id, category_id) where deleted_at is null;
+create index if not exists txn_by_account  on txn(ledger_id, account_id)  where deleted_at is null;
+create index if not exists txn_by_status   on txn(ledger_id, status)      where deleted_at is null;
+create index if not exists txn_by_link     on txn(link_id)                where link_id is not null;
+
+-- Re-importing the same screenshot must not create a second row (FR-CAP-12).
+create unique index if not exists txn_source_hash_unique
+  on txn(ledger_id, source_hash) where source_hash is not null and deleted_at is null;
+
+create table if not exists category_rule (
+  id          uuid primary key default gen_random_uuid(),
+  ledger_id   uuid not null references ledger(id) on delete cascade,
+  match_type  text not null
+                check (match_type in ('merchant_exact','merchant_contains','note_contains')),
+  pattern     text not null,
+  category_id uuid not null references category(id),
+  priority    integer not null default 0,
+  created_at  timestamptz not null default now(),
+  deleted_at  timestamptz
+);
+
+create index if not exists rule_by_ledger
+  on category_rule(ledger_id, priority desc) where deleted_at is null;
+
+create table if not exists budget (
+  id             uuid primary key default gen_random_uuid(),
+  ledger_id      uuid not null references ledger(id) on delete cascade,
+  category_id    uuid references category(id),
+  period_type    text not null default 'monthly' check (period_type = 'monthly'),
+  amount_minor   bigint not null check (amount_minor >= 0),
+  currency       char(3) not null,
+  effective_from text not null,
+  deleted_at     timestamptz
+);
+
+create index if not exists budget_by_ledger on budget(ledger_id) where deleted_at is null;
+
+-- Append-only. Nothing in the application ever updates or deletes here, and
+-- the policies below say so rather than relying on it.
+create table if not exists event_log (
+  id        uuid primary key default gen_random_uuid(),
+  ledger_id uuid not null references ledger(id) on delete cascade,
+  entity    text not null check (entity in ('transaction','account','category','budget','rule')),
+  entity_id uuid not null,
+  op        text not null check (op in ('create','update','soft_delete','restore')),
+  payload   jsonb not null,
+  at        timestamptz not null default now()
+);
+
+create index if not exists event_by_entity on event_log(entity, entity_id, at);
+
+create table if not exists saved_report (
+  id         uuid primary key default gen_random_uuid(),
+  ledger_id  uuid not null references ledger(id) on delete cascade,
+  name       text not null,
+  spec       jsonb not null,
+  created_by text not null,
+  created_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+
+create index if not exists saved_report_by_ledger
+  on saved_report(ledger_id) where deleted_at is null;
+
+-- Every read an outside AI makes (FR-OPN-07). Append-only.
+create table if not exists mcp_access_log (
+  id         uuid primary key default gen_random_uuid(),
+  ledger_id  uuid not null references ledger(id) on delete cascade,
+  client     text not null,
+  tool       text not null,
+  scope      text not null check (scope in ('read','write')),
+  summary    text not null,
+  row_count  integer not null default 0,
+  at         timestamptz not null default now()
+);
+
+create index if not exists mcp_access_by_ledger on mcp_access_log(ledger_id, at desc);
+
+-- Reference data, owned by nobody: historical rates are the same fact for
+-- every user. Readable by anyone signed in, written only by the service role.
+create table if not exists fx_rate_cache (
+  from_currency char(3) not null,
+  to_currency   char(3) not null,
+  as_of         date not null,
+  rate          numeric(20, 10) not null check (rate > 0),
+  source        text not null,
+  fetched_at    timestamptz not null default now(),
+  primary key (from_currency, to_currency, as_of, source)
+);
+
+-- ---------------------------------------------------------------------------
+-- Row-level security
+--
+-- `enable` turns policies on for ordinary roles; `force` applies them to the
+-- table's owner as well. Both, on every table, every time.
+-- ---------------------------------------------------------------------------
+
+alter table ledger enable row level security;
+alter table ledger force row level security;
+
+create policy ledger_owner_select on ledger for select using (owner_id = auth.uid());
+create policy ledger_owner_insert on ledger for insert with check (owner_id = auth.uid());
+create policy ledger_owner_update on ledger for update
+  using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+-- No delete policy: rows are soft-deleted (FR-LED-12), so nothing is removed.
+
+-- One predicate, reused by every child table.
+create or replace function owns_ledger(target uuid) returns boolean
+language sql stable security invoker as $$
+  select exists (select 1 from ledger where ledger.id = target and ledger.owner_id = auth.uid());
+$$;
+
+alter table account enable row level security;
+alter table account force row level security;
+create policy account_owner_select on account for select using (owns_ledger(ledger_id));
+create policy account_owner_insert on account for insert with check (owns_ledger(ledger_id));
+create policy account_owner_update on account for update
+  using (owns_ledger(ledger_id)) with check (owns_ledger(ledger_id));
+
+alter table category enable row level security;
+alter table category force row level security;
+-- A null ledger_id is a shared starter category: everyone reads it, nobody
+-- edits it.
+create policy category_owner_select on category for select
+  using (ledger_id is null or owns_ledger(ledger_id));
+create policy category_owner_insert on category for insert
+  with check (ledger_id is not null and owns_ledger(ledger_id));
+create policy category_owner_update on category for update
+  using (ledger_id is not null and owns_ledger(ledger_id))
+  with check (ledger_id is not null and owns_ledger(ledger_id));
+
+alter table merchant enable row level security;
+alter table merchant force row level security;
+create policy merchant_owner_select on merchant for select using (owns_ledger(ledger_id));
+create policy merchant_owner_insert on merchant for insert with check (owns_ledger(ledger_id));
+create policy merchant_owner_update on merchant for update
+  using (owns_ledger(ledger_id)) with check (owns_ledger(ledger_id));
+
+alter table provenance enable row level security;
+alter table provenance force row level security;
+create policy provenance_owner_select on provenance for select using (owns_ledger(ledger_id));
+create policy provenance_owner_insert on provenance for insert with check (owns_ledger(ledger_id));
+create policy provenance_owner_update on provenance for update
+  using (owns_ledger(ledger_id)) with check (owns_ledger(ledger_id));
+
+alter table txn enable row level security;
+alter table txn force row level security;
+create policy txn_owner_select on txn for select using (owns_ledger(ledger_id));
+create policy txn_owner_insert on txn for insert with check (owns_ledger(ledger_id));
+create policy txn_owner_update on txn for update
+  using (owns_ledger(ledger_id)) with check (owns_ledger(ledger_id));
+
+alter table category_rule enable row level security;
+alter table category_rule force row level security;
+create policy category_rule_owner_select on category_rule for select using (owns_ledger(ledger_id));
+create policy category_rule_owner_insert on category_rule for insert with check (owns_ledger(ledger_id));
+create policy category_rule_owner_update on category_rule for update
+  using (owns_ledger(ledger_id)) with check (owns_ledger(ledger_id));
+
+alter table budget enable row level security;
+alter table budget force row level security;
+create policy budget_owner_select on budget for select using (owns_ledger(ledger_id));
+create policy budget_owner_insert on budget for insert with check (owns_ledger(ledger_id));
+create policy budget_owner_update on budget for update
+  using (owns_ledger(ledger_id)) with check (owns_ledger(ledger_id));
+
+-- Append-only: select and insert only, so a trail cannot be rewritten by the
+-- account it is a trail of.
+alter table event_log enable row level security;
+alter table event_log force row level security;
+create policy event_log_owner_select on event_log for select using (owns_ledger(ledger_id));
+create policy event_log_owner_insert on event_log for insert with check (owns_ledger(ledger_id));
+
+alter table saved_report enable row level security;
+alter table saved_report force row level security;
+create policy saved_report_owner_select on saved_report for select using (owns_ledger(ledger_id));
+create policy saved_report_owner_insert on saved_report for insert with check (owns_ledger(ledger_id));
+create policy saved_report_owner_update on saved_report for update
+  using (owns_ledger(ledger_id)) with check (owns_ledger(ledger_id));
+
+alter table mcp_access_log enable row level security;
+alter table mcp_access_log force row level security;
+create policy mcp_access_log_owner_select on mcp_access_log for select using (owns_ledger(ledger_id));
+create policy mcp_access_log_owner_insert on mcp_access_log for insert with check (owns_ledger(ledger_id));
+
+-- Shared reference data. Readable by anyone signed in; written by the service
+-- role, which bypasses RLS and therefore needs no policy.
+alter table fx_rate_cache enable row level security;
+alter table fx_rate_cache force row level security;
+create policy fx_rate_cache_read on fx_rate_cache for select using (auth.role() = 'authenticated');

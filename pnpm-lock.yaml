@@ -26,6 +26,9 @@ importers:
       '@fastify/cors':
         specifier: ^10.0.1
         version: 10.1.0
+      '@kiwi/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
       '@kiwi/brand':
         specifier: workspace:*
         version: link:../../packages/brand
@@ -56,6 +59,9 @@ importers:
 
   apps/mcp:
     dependencies:
+      '@kiwi/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
       '@kiwi/brand':
         specifier: workspace:*
         version: link:../../packages/brand
@@ -126,6 +132,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@kiwi/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
       '@kiwi/brand':
         specifier: workspace:*
         version: link:../../packages/brand
@@ -163,6 +172,12 @@ importers:
       vite:
         specifier: ^5.4.11
         version: 5.4.21(@types/node@22.20.4)(lightningcss@1.33.0)(terser@5.51.2)
+
+  packages/auth:
+    dependencies:
+      jose:
+        specifier: ^5.9.6
+        version: 5.10.0
 
   packages/brand: {}
 
@@ -2089,6 +2104,9 @@ packages:
 
   jimp-compact@0.16.1:
     resolution: {integrity: sha512-dZ6Ra7u1G8c4Letq/B5EzAxj4tLFHL+cGtdpR+PVm4yzPDj+lCk+AbivWt1eOM+ikzkowtyV7qSqX6qr3t71Ww==}
+
+  jose@5.10.0:
+    resolution: {integrity: sha512-s+3Al/p9g32Iq+oqXxkW//7jk2Vig6FF1CFqzVXoTUXt2qz89YWbL+OwS17NFYEvxC35n0FKeGO2LGYSxeM2Gg==}
 
   jose@6.2.12:
     resolution: {integrity: sha512-9NiFmJEex0sy2Dk58j2UGBSHgUs2ypF9eZSu4L6vjOX3Dp96Sw1F3uL+H+D1sx02jZZdzUT0HgvCy59CuvXcWw==}
@@ -5401,6 +5419,8 @@ snapshots:
       supports-color: 8.1.1
 
   jimp-compact@0.16.1: {}
+
+  jose@5.10.0: {}
 
   jose@6.2.12: {}
 
