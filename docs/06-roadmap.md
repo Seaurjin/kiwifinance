@@ -28,7 +28,8 @@
 | **R-4** | iOS 构建走 **Expo EAS 云构建**，不本地出包 | 确认 D-1 选 Expo |
 | **R-5** | 海外模型 **只用 Gemini**，经 ModelRouter 调用，失败时回落到**确定性 stub**（不接 OpenAI 做容灾） | **关闭 D-5**；同时改变了现有路由表里的 OpenAI fallback |
 | **R-6** | 产品名**暂定沿用 "Kiwi Finance"**，但改名必须是**一处配置改完**的操作（见 [`packages/brand/README.md`](../packages/brand/README.md)）| 缓解 D-7（商标仍需 Dave 去查）|
-| **R-8** | 部署栈：**Railway**（四个服务，一个镜像）+ **Cloudflare R2**（收据图，30 天自动删除）。数据库暂不从 Supabase 搬到 Railway Postgres —— 理由见 [`08-deploy.md`](./08-deploy.md) | — |
+| **R-8** | 部署栈：**Railway**（API + MCP 同一个服务）+ **Cloudflare Pages**（两个静态站，免费）+ **Cloudflare R2**（收据图，30 天自动删除）。数据库暂不从 Supabase 搬到 Railway Postgres —— 理由见 [`08-deploy.md`](./08-deploy.md) | — |
+| **R-9** | **验证前一切走免费档/最低档**，有付费用户再升。模型按量但有**硬上限**（$10/月 + 单用户每天 50 次），超了退回确定性解析器而不是报错 | — |
 | **R-7** | 工程纪律：分支 `claude/kiwi-finance-research-plan-9tnwgk`；**一步一提交**；`pnpm test` 与 `pnpm typecheck` 必须绿；密钥一律走环境变量并登记在 `.env.example`；**不开 PR、不合 main** | — |
 
 ### 仍然悬而未决
@@ -53,6 +54,8 @@
 | **S-6** | Expo config plugin（Share Extension / Widget / App Intents）+ `eas.json` 构建档位 | ✅ 代码完成（prebuild 已跑通并逐项核对生成的工程）| ⏸ 首次构建需 Expo + Apple 账号 |
 | **S-7** | 部署配置：**Railway IaC**（api / mcp / web / landing 四服务，US West）、Sentry 与 PostHog 走环境变量（步骤见 [`08-deploy.md`](./08-deploy.md)）| ✅ 配置完成 | ⏸ 需 `railway config apply` |
 | **S-9** | **收据图存 Cloudflare R2**：签名链接读取、30 天桶级自动删除（NFR-S-04）、交易详情可看原件（FR-CAP-09）| ✅ 代码完成 | ⏸ R2 Key 需 Dave |
+| **S-10** | **降本到 Lean**：API+MCP 合成一个服务、静态站上 Pages、Supabase 免费档 + 每日保活、全部免费档 | ✅ 完成 | ⏸ 需 apply |
+| **S-11** | **模型花费硬上限**：月度预算 + 单用户每日次数，超了退回解析器（不报错），花费记表重启不清零 | ✅ 完成 | — |
 | **S-8** | 落地页 + 等候名单（含推荐码） | ✅ 完成并跑通（本地 SQLite；Postgres 建表与 RLS 已就绪）| ⏸ 域名需 Dave |
 
 > 状态口径：**✅ 代码完成** = 已写、已测、已提交，但**未在真实账号或密钥下跑过**。
@@ -63,10 +66,11 @@
 
 | | |
 |---|---|
-| 提交 | 11 次（一步一提交；含 Railway + R2 的追加三步）|
-| 测试 | **459 个通过**（Sprint 1 开始时 273）|
+| 提交 | 13 次（一步一提交；含 Railway + R2 + 降本三轮追加）|
+| 测试 | **467 个通过**（Sprint 1 开始时 273）|
 | typecheck | 干净（根 + web + landing + mobile 四处）|
 | 新增包 | `@kiwi/brand`、`@kiwi/auth`、`@kiwi/eval`、`@kiwi/telemetry`、`@kiwi/storage` |
+| 成本 | **首年约 $60**（Lean 配置），升级路径有文档 |
 | 新增应用 | `@kiwi/landing` |
 | 实跑验证过的 | 改名演练（整套测试在另一个产品名下照样绿）· 带鉴权的网页端 · `expo prebuild` 生成的 Xcode 工程逐 target 核对 · 等候名单端到端 · 生产环境缺鉴权时启动即失败 · 静态服务器（含目录穿越）· Railway IaC 文件对着真实 SDK 类型检查通过 |
 | **没跑过的** | Swift 编译（无 macOS）· `docker build`（无 daemon）· `railway config plan`（无账号）· R2 签名（无 Key）· 真实模型准确率（无 Key）· 活库上的 RLS（无 Postgres）|
@@ -91,10 +95,27 @@
 | **W-7** | **商标与重名核查**（D-7）| 改名成本随时间指数上升。S-2 已把改名做成一处配置，但上架后再改是另一回事 | 自查免费 | ⬜ 待办 |
 | **W-8** | Sentry / PostHog | 错误与行为监控 | 两家**免费档对这个体量都够用** | ⬜ 待开 |
 
-**首年固定成本粗算**：Apple $99（已付）+ Supabase $300 + Railway 约 $180 + R2 约 $4 + 域名 $15 ≈ **$600**，加上按量的 Gemini 与 EAS。
-与 PRD §12「1,000 活跃用户首年约 $8,500–10,000」不矛盾 —— 那个数字含 1,000 用户的 AI 用量，这里是**发布前的地板成本**。
+### 两套配置的成本
 
-**三样已经有了**（Apple、Railway、R2），所以真正还要开的只剩 **Gemini Key、Supabase、EAS、域名** 四样。
+| | **Lean（现在）** | **Launch（有付费用户后）** |
+|---|---|---|
+| Railway | **$5/月**（Hobby，含 $5 用量；开 Serverless 休眠） | 约 $15/月（拆成两个服务） |
+| Cloudflare Pages | **免费** | 免费 |
+| Cloudflare R2 | 约 **$0.3/月** | 随用量 |
+| Supabase | **免费**（需每日保活） | **$25/月**（Pro） |
+| Gemini | 按量，**硬上限 $10/月** | 按真实用量 |
+| Expo EAS | **免费档** | 视排队时间决定 |
+| Sentry / PostHog | **免费档** | 免费档通常仍够 |
+| 域名 | **不要**（用 `*.pages.dev` / `*.up.railway.app`） | $10–15/年 |
+| Apple | 已付 | 已付 |
+| **月成本** | **约 $5**（不含模型用量） | 约 $40–55 |
+| **首年** | **约 $60** | 约 $500+ |
+
+**什么时候从 Lean 升到 Launch**：① 有付费用户（唯一真正的触发条件）② Supabase 被暂停过（保活没兜住）③ Railway 连续两个月超 $5 ④ 要公开发布（那时才需要自有域名）。
+
+升级不是重写：拆 MCP 是配置文件里加一个 `service(...)`，Supabase 升 Pro 是点一下。
+
+**三样已经有了**（Apple、Railway、R2）。Lean 配置下真正还要开的只剩 **Gemini Key**（可选，没有就走解析器）和 **Supabase 免费项目**；EAS 走免费档，域名先不买。
 
 > ⚠️ 价格均为 2026-12 的估算，**签约前请逐项核实**。EAS 的档位价格我没有可靠来源，标注为待核实而不是写个数字进来。
 

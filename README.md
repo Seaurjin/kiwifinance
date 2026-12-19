@@ -12,7 +12,9 @@ AI 原生的个人财务数据层。
 
 ## 当前状态
 
-**确定性内核 + 前后端 + MCP Server + Planner + 账号隔离 + 评测 + 部署配置已就位**（459 个测试，typecheck 干净）。
+**确定性内核 + 前后端 + MCP Server + Planner + 账号隔离 + 评测 + 部署配置已就位**（467 个测试，typecheck 干净）。
+
+> 运行成本按「验证前」配置压到了**每月约 $5**，升级路径有文档：[`docs/08-deploy.md`](docs/08-deploy.md)。
 
 详细步骤见 **[`docs/05-how-to-run.md`](docs/05-how-to-run.md)**。
 
@@ -45,7 +47,8 @@ pnpm dev:mcp    # MCP Server on :8788/mcp
 | **Gemini 提取** | ✅ `@kiwi/model-router`（零工具权限、严格 schema、图片端点、stub 兜底）⏸ 需 API Key |
 | **评测与注入对抗** | ✅ `@kiwi/eval`（20 条收据 + 32 条注入，`pnpm eval`）⏸ 92% 那道门需 Key |
 | **iOS 原生 target 自动生成** | ✅ Expo config plugin（prebuild 已跑通）⏸ 首次构建需 Mac/EAS |
-| **部署配置** | ✅ 一个镜像四个服务 + **Railway IaC**（US West）；`@kiwi/telemetry` 无 SDK，财务数据不出进程 ⏸ 需 `railway config apply` |
+| **部署配置** | ✅ **Railway IaC**（API+MCP 一个服务，US West）+ **Cloudflare Pages**（静态站，免费）；`@kiwi/telemetry` 无 SDK，财务数据不出进程 ⏸ 需 `railway config apply` |
+| **模型花费上限** | ✅ 月度预算 + 单用户每日次数，超了退回解析器而不是报错 |
 | **收据图存储** | ✅ `@kiwi/storage` → **Cloudflare R2**（签名链接、30 天桶级自动删除）⏸ 需 R2 Key |
 | **落地页 + 等候名单** | ✅ `@kiwi/landing`（推荐码，端到端跑通）⏸ 需域名 |
 | MCP OAuth 2.1 + 动态注册 | ⬜ 需要部署授权服务器（当前为作用域 bearer token） |
@@ -107,4 +110,4 @@ packages/                                    apps/
 
 ## 下一步
 
-见 **[`docs/06-roadmap.md`](docs/06-roadmap.md)**：Sprint 1 的 8 步已全部完成，Apple、Railway、R2 三样你已经有了；还要开的只剩 **Gemini Key、Supabase、EAS、域名**（§4，首年地板成本约 $600）。
+见 **[`docs/06-roadmap.md`](docs/06-roadmap.md)**：Sprint 1 的 8 步已全部完成，Apple、Railway、R2 三样你已经有了。Lean 配置下还要开的只剩 **Gemini Key**（可选）和 **Supabase 免费项目**（§4，首年约 $60）。

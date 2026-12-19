@@ -82,7 +82,10 @@ Swapping in a real provider is a routing-table change; nothing above it moves.
 ## The MCP server
 
 `pnpm dev:mcp` serves seven tools at `http://localhost:8788/mcp` over Streamable
-HTTP. The bearer token is the one the API takes — a Supabase session, or a
+HTTP. In the deployed lean setup it is not a separate process at all: the API
+registers the same route when `KIWI_WITH_MCP` is set, because two services
+cost twice as much and serve the same nobody before there are users. Which
+process it runs in changes nothing about what it does. The bearer token is the one the API takes — a Supabase session, or a
 local development token: `local:demo` reads, `local:demo:write` also writes.
 
 ```
