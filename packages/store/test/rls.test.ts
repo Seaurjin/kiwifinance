@@ -29,6 +29,17 @@ const sql = schema
 
 const tables = [...sql.matchAll(/create table if not exists (\w+)/g)].map((match) => match[1]!);
 
+/**
+ * Tables that deliberately have no policy at all.
+ *
+ * With RLS forced and nothing granted, every ordinary role reads nothing and
+ * writes nothing — which for the waitlist is exactly right: it is a list of
+ * email addresses belonging to people who have no account yet, so there is no
+ * owner to scope it to and nobody who should be able to enumerate it. Only
+ * the service role, which bypasses RLS, touches it.
+ */
+const DENY_ALL = new Set(['waitlist']);
+
 describe('the Postgres schema', () => {
   it('declares the tables the local schema has', () => {
     expect(tables).toEqual(
@@ -45,6 +56,7 @@ describe('the Postgres schema', () => {
         'saved_report',
         'mcp_access_log',
         'fx_rate_cache',
+        'waitlist',
       ]),
     );
   });
@@ -59,9 +71,15 @@ describe('the Postgres schema', () => {
     expect(sql).toContain(`alter table ${table} force row level security;`);
   });
 
-  it.each(tables)('%s has at least one policy', (table) => {
+  it.each(tables)('%s has at least one policy, or none on purpose', (table) => {
     const policies = [...sql.matchAll(/create policy \w+ on (\w+)/g)].map((match) => match[1]);
-    expect(policies).toContain(table);
+    if (DENY_ALL.has(table)) {
+      // Adding one here should be a decision somebody argues for, not a
+      // tidy-up that silently opens an email list.
+      expect(policies).not.toContain(table);
+    } else {
+      expect(policies).toContain(table);
+    }
   });
 
   it('scopes every policy to the signed-in user, never to a constant', () => {

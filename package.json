@@ -10,10 +10,12 @@
     "dev:ios": "pnpm --filter @kiwi/mobile ios",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit && pnpm --filter @kiwi/web exec tsc --noEmit && pnpm --filter @kiwi/mobile exec tsc --noEmit",
+    "typecheck": "tsc --noEmit && pnpm --filter @kiwi/web exec tsc --noEmit && pnpm --filter @kiwi/landing exec tsc --noEmit && pnpm --filter @kiwi/mobile exec tsc --noEmit",
     "build:web": "pnpm --filter @kiwi/web build",
     "dev:mcp": "pnpm --filter @kiwi/mcp dev",
-    "eval": "pnpm --filter @kiwi/eval eval"
+    "eval": "pnpm --filter @kiwi/eval eval",
+    "dev:landing": "pnpm --filter @kiwi/landing dev",
+    "build:landing": "pnpm --filter @kiwi/landing build"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

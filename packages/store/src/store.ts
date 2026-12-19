@@ -11,7 +11,7 @@
  *     is ever unrecoverable (FR-LED-12, NFR-R-01).
  */
 
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -154,6 +154,17 @@ export interface TransactionQuery {
   status?: Transaction['status'];
   limit?: number;
   offset?: number;
+}
+
+export interface WaitlistEntry {
+  readonly id: string;
+  readonly email: string;
+  /** Theirs to share. */
+  readonly referralCode: string;
+  readonly referredByCode: string | null;
+  readonly source: string | null;
+  readonly createdAt: string;
+  readonly invitedAt: string | null;
 }
 
 export class DuplicateCaptureError extends Error {
@@ -785,6 +796,116 @@ export class LedgerStore {
   // -------------------------------------------------------------------------
   // Category rules (FR-LED-10)
   // -------------------------------------------------------------------------
+
+  // -------------------------------------------------------------------------
+  // The waitlist
+  //
+  // The one part of the store with no ledger behind it: these are people who
+  // have no account yet. It holds an email and a code, because there is
+  // nothing else worth holding about somebody who has not signed up.
+  // -------------------------------------------------------------------------
+
+  /**
+   * Idempotent on purpose. Someone who submits twice — a double click, a
+   * second device — gets their own code back rather than an error telling
+   * them they are already on a list, which is both unhelpful and a way to
+   * check whether an address is on it.
+   */
+  joinWaitlist(input: { email: string; referredByCode?: string | null; source?: string | null }): WaitlistEntry {
+    const email = input.email.trim();
+    const existing = this.#db
+      .prepare(`SELECT * FROM waitlist WHERE lower(email) = lower(?)`)
+      .get(email) as Row | undefined;
+
+    if (existing !== undefined) return this.#rowToWaitlist(existing);
+
+    const entry: WaitlistEntry = {
+      id: randomUUID(),
+      email,
+      referralCode: this.#unusedReferralCode(),
+      referredByCode: input.referredByCode ?? null,
+      source: input.source ?? null,
+      createdAt: this.#now(),
+      invitedAt: null,
+    };
+
+    this.#db
+      .prepare(
+        `INSERT INTO waitlist (id, email, referral_code, referred_by_code, source, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        entry.id,
+        entry.email,
+        entry.referralCode,
+        entry.referredByCode,
+        entry.source,
+        entry.createdAt,
+      );
+
+    return entry;
+  }
+
+  getWaitlistByCode(code: string): WaitlistEntry | null {
+    const row = this.#db
+      .prepare(`SELECT * FROM waitlist WHERE referral_code = ?`)
+      .get(code) as Row | undefined;
+    return row === undefined ? null : this.#rowToWaitlist(row);
+  }
+
+  /**
+   * 1-based, by join time. What everybody asks first.
+   *
+   * The id breaks ties: two people can join in the same millisecond, and a
+   * position that depends on which row the database happened to return would
+   * move about between requests.
+   */
+  waitlistPosition(id: string): number {
+    const row = this.#db
+      .prepare(
+        `SELECT COUNT(*) AS ahead FROM waitlist
+          WHERE (created_at, id) < (SELECT created_at, id FROM waitlist WHERE id = ?)`,
+      )
+      .get(id) as Row | undefined;
+    return Number(row?.['ahead'] ?? 0) + 1;
+  }
+
+  countReferrals(code: string): number {
+    const row = this.#db
+      .prepare(`SELECT COUNT(*) AS n FROM waitlist WHERE referred_by_code = ?`)
+      .get(code) as Row | undefined;
+    return Number(row?.['n'] ?? 0);
+  }
+
+  waitlistSize(): number {
+    const row = this.#db.prepare(`SELECT COUNT(*) AS n FROM waitlist`).get() as Row | undefined;
+    return Number(row?.['n'] ?? 0);
+  }
+
+  /**
+   * No 0/O or 1/I/L: this code gets read aloud and typed from a screenshot.
+   */
+  #unusedReferralCode(): string {
+    const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const bytes = randomBytes(8);
+      const code = [...bytes].map((byte) => alphabet[byte % alphabet.length]).join('');
+      if (this.getWaitlistByCode(code) === null) return code;
+    }
+    throw new Error('Could not find an unused referral code.');
+  }
+
+  #rowToWaitlist(row: Row): WaitlistEntry {
+    return {
+      id: str(row['id']),
+      email: str(row['email']),
+      referralCode: str(row['referral_code']),
+      referredByCode: nullableStr(row['referred_by_code']),
+      source: nullableStr(row['source']),
+      createdAt: str(row['created_at']),
+      invitedAt: nullableStr(row['invited_at']),
+    };
+  }
 
   listRules(ledgerId: string): CategoryRule[] {
     const rows = this.#db

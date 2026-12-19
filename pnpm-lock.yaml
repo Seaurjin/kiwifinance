@@ -60,6 +60,16 @@ importers:
         specifier: ^5.2.0
         version: 5.12.5
 
+  apps/landing:
+    dependencies:
+      '@kiwi/brand':
+        specifier: workspace:*
+        version: link:../../packages/brand
+    devDependencies:
+      vite:
+        specifier: ^5.4.11
+        version: 5.4.21(@types/node@22.20.4)(lightningcss@1.33.0)(terser@5.51.2)
+
   apps/mcp:
     dependencies:
       '@kiwi/auth':

@@ -20,6 +20,7 @@ AI 原生的个人财务数据层。
 pnpm install
 pnpm dev        # API on :8787，内存账本，已填充演示数据
 pnpm dev:web    # Web on :5173
+pnpm dev:landing # 落地页 on :5174
 pnpm dev:ios    # iOS —— 需要装有 Xcode 的 Mac
 pnpm dev:mcp    # MCP Server on :8788/mcp
 ```
@@ -70,6 +71,7 @@ pnpm dev:mcp    # MCP Server on :8788/mcp
 packages/                                    apps/
   core          金额 · 币种 · 汇率 · 周期      api      Fastify REST
   ledger        实体 · 不变量 · schema         web      React + Vite
+                                             landing  落地页 + 等候名单
   store         SQLite 持久化                  mobile   Expo（iOS 优先）
   metrics       指标引擎 —— 唯一产数字的地方        mcp      远程 MCP Server
   report-spec   Spec 契约 · 执行器 · 守卫

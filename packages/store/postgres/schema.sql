@@ -327,3 +327,34 @@ create policy mcp_access_log_owner_insert on mcp_access_log for insert with chec
 alter table fx_rate_cache enable row level security;
 alter table fx_rate_cache force row level security;
 create policy fx_rate_cache_read on fx_rate_cache for select using (auth.role() = 'authenticated');
+
+-- ---------------------------------------------------------------------------
+-- The waitlist
+--
+-- The one table with no ledger behind it: these are people who do not have an
+-- account yet, so ownership cannot be the rule. Nothing may read it through
+-- the API's user token — the only reader is the service role, which bypasses
+-- RLS. A policy that let anyone select would hand out the whole email list.
+-- ---------------------------------------------------------------------------
+
+create table if not exists waitlist (
+  id               uuid primary key default gen_random_uuid(),
+  email            text not null,
+  referral_code    text not null,
+  referred_by_code text,
+  source           text,
+  created_at       timestamptz not null default now(),
+  invited_at       timestamptz
+);
+
+create unique index if not exists waitlist_email_unique on waitlist(lower(email));
+create unique index if not exists waitlist_code_unique on waitlist(referral_code);
+create index if not exists waitlist_referred_by on waitlist(referred_by_code);
+
+alter table waitlist enable row level security;
+alter table waitlist force row level security;
+
+-- Deliberately no policy at all: with RLS forced and nothing granted, every
+-- ordinary role reads nothing and writes nothing. Joining goes through the
+-- API, which runs as the service role for this one table, so the list cannot
+-- be enumerated by anyone holding an anon key.

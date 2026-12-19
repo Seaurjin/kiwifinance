@@ -225,3 +225,28 @@ CREATE TABLE IF NOT EXISTS fx_rate_cache (
   fetched_at    TEXT NOT NULL,
   PRIMARY KEY (from_currency, to_currency, as_of, source)
 );
+
+-- ---------------------------------------------------------------------------
+-- The waitlist.
+--
+-- The one table with no ledger behind it: these are people who do not have an
+-- account yet. It holds an email and a referral code and nothing else — there
+-- is no profile to build before someone has even signed up.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS waitlist (
+  id               TEXT PRIMARY KEY,
+  email            TEXT NOT NULL,
+  -- Theirs to share. Short, and without the characters people mishear.
+  referral_code    TEXT NOT NULL,
+  -- Whose link brought them, if any. Not a foreign key: a code that no longer
+  -- exists should not stop somebody joining.
+  referred_by_code TEXT,
+  source           TEXT,
+  created_at       TEXT NOT NULL,
+  invited_at       TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS waitlist_email_unique ON waitlist(lower(email));
+CREATE UNIQUE INDEX IF NOT EXISTS waitlist_code_unique ON waitlist(referral_code);
+CREATE INDEX IF NOT EXISTS waitlist_referred_by ON waitlist(referred_by_code);

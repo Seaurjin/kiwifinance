@@ -46,8 +46,18 @@ declare module 'fastify' {
   }
 }
 
-/** Open to anyone: no ledger behind them, nothing to scope. */
-const PUBLIC_PATHS = new Set(['/health']);
+/**
+ * Open to anyone: no ledger behind them, nothing to scope.
+ *
+ * The waitlist is public by necessity — the whole point is that the person
+ * has no account yet. It is the only write a stranger can make, so it is
+ * deliberately the narrowest one in the API: an email in, a code out, and no
+ * way to read the list back.
+ */
+const PUBLIC_PATHS = new Set(['/health', '/api/waitlist']);
+
+/** Enough to reject a typo; anything stricter rejects real addresses. */
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export interface ServerOptions {
   readonly store: LedgerStore;
@@ -108,7 +118,9 @@ export function buildServer(options: ServerOptions): FastifyInstance {
    */
   app.addHook('onRequest', async (request, reply) => {
     const path = request.url.split('?')[0] ?? '';
-    if (request.method === 'OPTIONS' || PUBLIC_PATHS.has(path)) return;
+    if (request.method === 'OPTIONS' || PUBLIC_PATHS.has(path) || path.startsWith('/api/waitlist/')) {
+      return;
+    }
     try {
       // The CSV export is a link the browser follows on its own, so it cannot
       // carry a header. Only that one route accepts a token in the query
@@ -479,6 +491,65 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   app.get<{ Params: LedgerParams }>('/api/ledgers/:ledgerId/mcp-access', async (request) => {
     requireLedger(request.params.ledgerId, request);
     return { entries: store.listMcpAccess(request.params.ledgerId, 50) };
+  });
+
+  // -------------------------------------------------------------------------
+  // The waitlist (public)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Join the waitlist.
+   *
+   * Idempotent: a second submission of the same address returns the same
+   * code. That is friendlier than an error, and an error would also answer
+   * the question "is this address on the list?" for anyone who asked.
+   *
+   * The response carries a position and a referral count and never an email,
+   * so the code in somebody's share link reveals nothing about anyone else.
+   */
+  app.post<{ Body: { email?: string; referredBy?: string; source?: string } }>(
+    '/api/waitlist',
+    async (request, reply) => {
+      const email = (request.body?.email ?? '').trim();
+      if (!EMAIL.test(email) || email.length > 320) {
+        return reply.status(400).send({
+          error: 'invalid_email',
+          message: 'That does not look like an email address.',
+        });
+      }
+
+      const referredBy = (request.body?.referredBy ?? '').trim().toUpperCase();
+      const entry = store.joinWaitlist({
+        email,
+        referredByCode: referredBy === '' ? null : referredBy,
+        source: request.body?.source ?? null,
+      });
+
+      void telemetry.capture('waitlist_joined', {
+        referred: referredBy !== '',
+        position: store.waitlistPosition(entry.id),
+      });
+
+      return reply.status(201).send({
+        code: entry.referralCode,
+        position: store.waitlistPosition(entry.id),
+        referrals: store.countReferrals(entry.referralCode),
+        total: store.waitlistSize(),
+      });
+    },
+  );
+
+  /** How a share link checks in. Same shape, no email, no list. */
+  app.get<{ Params: { code: string } }>('/api/waitlist/:code', async (request, reply) => {
+    const entry = store.getWaitlistByCode(request.params.code.toUpperCase());
+    if (entry === null) return reply.status(404).send({ error: 'unknown_code' });
+
+    return {
+      code: entry.referralCode,
+      position: store.waitlistPosition(entry.id),
+      referrals: store.countReferrals(entry.referralCode),
+      total: store.waitlistSize(),
+    };
   });
 
   // -------------------------------------------------------------------------

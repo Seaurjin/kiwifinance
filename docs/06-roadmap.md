@@ -51,7 +51,7 @@
 | **S-5** | 评测框架：逐字段准确率、20 条合成样本、30+ 条注入用例，CI 在准确率 < 92% 或任一注入被突破时失败（`pnpm eval`）| ✅ 框架完成 | ⏸ 真实准确率跑分需 Key |
 | **S-6** | Expo config plugin（Share Extension / Widget / App Intents）+ `eas.json` 构建档位 | ✅ 代码完成（prebuild 已跑通并逐项核对生成的工程）| ⏸ 首次构建需 Expo + Apple 账号 |
 | **S-7** | 部署配置：API 与 MCP（美国区）、静态 Web；Sentry 与 PostHog 走环境变量（步骤见 [`08-deploy.md`](./08-deploy.md)）| ✅ 配置完成 | ⏸ 开托管账号需 Dave |
-| **S-8** | 落地页 + 等候名单（含推荐码，存 Postgres） | ⬜ 未开始 | 数据库与域名需 Dave |
+| **S-8** | 落地页 + 等候名单（含推荐码） | ✅ 完成并跑通（本地 SQLite；Postgres 建表与 RLS 已就绪）| ⏸ 域名需 Dave |
 
 > 状态口径：**✅ 代码完成** = 已写、已测、已提交，但**未在真实账号或密钥下跑过**。
 > Sprint 1 的边界就是「不开账号、不花钱、不碰真实密钥」，所以「卡在谁」那一列里的每一条都停在同一处 —— §4。
