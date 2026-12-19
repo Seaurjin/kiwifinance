@@ -45,6 +45,7 @@
     "apps/mcp/src/**/*.ts",
     "apps/mcp/test/**/*.ts",
     "scripts/**/*.ts",
+    ".railway/*.ts",
     "vitest.config.ts"
   ]
 }

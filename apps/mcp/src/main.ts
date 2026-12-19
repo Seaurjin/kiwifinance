@@ -93,7 +93,8 @@ app.post('/mcp', async (request, reply) => {
   return reply;
 });
 
-const port = Number(process.env['MCP_PORT'] ?? 8788);
+// Railway injects PORT; MCP_PORT is the local override.
+const port = Number(process.env['MCP_PORT'] ?? process.env['PORT'] ?? 8788);
 await app.listen({ port, host: '0.0.0.0' });
 console.log(`${BRAND.name} MCP on http://localhost:${port}/mcp  ledger=${seeded.ledgerId}`);
 console.log(`auth: ${verifier.describe}`);
