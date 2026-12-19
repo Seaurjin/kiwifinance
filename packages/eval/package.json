@@ -1,0 +1,18 @@
+{
+  "name": "@kiwi/eval",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Does the extractor read a receipt correctly, and can it be talked out of it?",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "eval": "node --experimental-transform-types --no-warnings bin/eval.ts"
+  },
+  "dependencies": {
+    "@kiwi/brand": "workspace:*",
+    "@kiwi/core": "workspace:*",
+    "@kiwi/model-router": "workspace:*"
+  }
+}

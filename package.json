@@ -12,7 +12,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit && pnpm --filter @kiwi/web exec tsc --noEmit && pnpm --filter @kiwi/mobile exec tsc --noEmit",
     "build:web": "pnpm --filter @kiwi/web build",
-    "dev:mcp": "pnpm --filter @kiwi/mcp dev"
+    "dev:mcp": "pnpm --filter @kiwi/mcp dev",
+    "eval": "pnpm --filter @kiwi/eval eval"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

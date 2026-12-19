@@ -198,6 +198,18 @@ importers:
 
   packages/core: {}
 
+  packages/eval:
+    dependencies:
+      '@kiwi/brand':
+        specifier: workspace:*
+        version: link:../brand
+      '@kiwi/core':
+        specifier: workspace:*
+        version: link:../core
+      '@kiwi/model-router':
+        specifier: workspace:*
+        version: link:../model-router
+
   packages/ledger:
     dependencies:
       '@kiwi/core':

@@ -11,7 +11,8 @@
  * which is the state the repository ships in.
  */
 
-import { ModelRouter } from './router.ts';
+import { ModelRouter, type ProviderAdapter } from './router.ts';
+import { sanitiseDrafts } from './sanitise.ts';
 import { DEFAULT_ROUTING, type RoutingTable } from './routing.ts';
 import type { Region } from './contracts.ts';
 import { createGeminiAdapter } from './gemini-adapter.ts';
@@ -37,16 +38,35 @@ export interface ExtractionSetup {
   readonly readsImages: boolean;
 }
 
-export function createExtractionRouter(options: ExtractionOptions): ExtractionSetup {
-  const stub = createStubExtractor({ baseCurrency: options.baseCurrency, today: options.today });
-  const hasKey = (options.apiKey ?? '') !== '';
-  const model = options.model ?? 'gemini-3.7-flash';
+/**
+ * Whatever produced the drafts, their strings came off a receipt. Cleaning
+ * them here means every provider is covered by the same rule, including one
+ * added later.
+ */
+function sanitising(adapter: ProviderAdapter): ProviderAdapter {
+  return {
+    id: adapter.id,
+    async invoke(request) {
+      const response = await adapter.invoke(request);
+      return { ...response, output: sanitiseDrafts(response.output) };
+    },
+  };
+}
 
-  const extract = hasKey
-    ? { provider: 'google' as const, model, fallbacks: [{ provider: 'stub' as const, model: 'deterministic' }] }
+/**
+ * The routing table extraction uses. Exported so a test can build a router
+ * with the same routes and a different adapter behind them.
+ */
+export function extractionRoutingTable(options: { model?: string; useModel?: boolean } = {}): RoutingTable {
+  const extract = options.useModel === true
+    ? {
+        provider: 'google' as const,
+        model: options.model ?? 'gemini-3.7-flash',
+        fallbacks: [{ provider: 'stub' as const, model: 'deterministic' }],
+      }
     : { provider: 'stub' as const, model: 'deterministic' };
 
-  const table: RoutingTable = {
+  return {
     ...DEFAULT_ROUTING,
     global: { ...DEFAULT_ROUTING.global, extract },
     // Mainland China may not be served by an overseas model (NFR-C-05), and
@@ -54,10 +74,19 @@ export function createExtractionRouter(options: ExtractionOptions): ExtractionSe
     // provider is wired up, that region extracts with the parser.
     cn: { ...DEFAULT_ROUTING.cn, extract: { provider: 'stub', model: 'deterministic' } },
   };
+}
 
-  const adapters = hasKey
-    ? [stub, createGeminiAdapter({ apiKey: options.apiKey!, ...(options.fetch ? { fetch: options.fetch } : {}) })]
-    : [stub];
+export function createExtractionRouter(options: ExtractionOptions): ExtractionSetup {
+  const stub = createStubExtractor({ baseCurrency: options.baseCurrency, today: options.today });
+  const hasKey = (options.apiKey ?? '') !== '';
+  const model = options.model ?? 'gemini-3.7-flash';
+  const table = extractionRoutingTable({ model, useModel: hasKey });
+
+  const adapters = (
+    hasKey
+      ? [stub, createGeminiAdapter({ apiKey: options.apiKey!, ...(options.fetch ? { fetch: options.fetch } : {}) })]
+      : [stub]
+  ).map(sanitising);
 
   return {
     router: new ModelRouter(table, adapters),

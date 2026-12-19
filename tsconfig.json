@@ -25,6 +25,7 @@
       "@kiwi/brand": ["packages/brand/src/index.ts"],
       "@kiwi/brand/scan": ["packages/brand/src/scan.ts"],
       "@kiwi/core": ["packages/core/src/index.ts"],
+      "@kiwi/eval": ["packages/eval/src/index.ts"],
       "@kiwi/ledger": ["packages/ledger/src/index.ts"],
       "@kiwi/metrics": ["packages/metrics/src/index.ts"],
       "@kiwi/model-router": ["packages/model-router/src/index.ts"],
