@@ -134,11 +134,15 @@ Header: Authorization: Bearer demo-read
 ### 第一步：装到自己手机（不花钱，当天能看到）
 
 ```bash
-pnpm --filter @kiwi/mobile exec expo prebuild -p ios
+pnpm --filter @kiwi/mobile exec expo prebuild -p ios --clean
 open apps/mobile/ios/*.xcworkspace
 ```
 
-然后按 [`apps/mobile/native/ios/README.md`](../apps/mobile/native/ios/README.md) 在 Xcode 里加三个 target：Share Extension、Widget，以及把 App Intents 和 Bridge 加进主 App。**全是点界面，不用写代码**，大约 30–60 分钟。
+**不用在 Xcode 里点任何 target**——config plugin 会自动把 Share Extension、Widget、App Intents 和 Bridge 都建好（S-6）。
+`apps/mobile/ios/` 是生成目录且已被 git 忽略，`--clean` 不会丢任何东西。
+生成了什么、怎么核对，见 [`apps/mobile/native/ios/README.md`](../apps/mobile/native/ios/README.md)。
+
+剩下要手动做的只有**签名**：三个 target 选上你的团队。
 
 跑之前把后端地址换成 Mac 的局域网 IP（`ifconfig | grep "inet "` 能看到）：
 
@@ -153,18 +157,20 @@ EXPO_PUBLIC_API_URL=http://192.168.1.x:8787 pnpm dev:ios
 Back Tap（敲背面记账）：iOS 没有这个 API，它是一条用户自己绑定的快捷指令。
 **设置 → 辅助功能 → 触控 → 轻点背面 → 轻点两下 → Kiwi: Record a purchase**。
 
-### 第二步：TestFlight —— 三个硬门槛
+### 第二步：TestFlight
 
-1. **付费开发者账号**，$99/年。免费账号上不了 TestFlight。
-2. **后端必须公网可达且是 HTTPS。** TestFlight 装到别人手机上以后，`localhost` 和局域网 IP 都不通了，必须把 API 部署到云上。
-   ⚠️ **目前 API 没有任何鉴权** —— 拿到 URL 就能读写账本。要么只给自己用且不外传 URL，要么先把登录做掉再公开内测。这是真实风险。
+1. **付费开发者账号** ✅ 你已经有了。
+2. **后端必须公网可达且是 HTTPS。** TestFlight 装到别人手机上以后，`localhost` 和局域网 IP 都不通了 —— 把 API 部到 Railway，见 [`08-deploy.md`](./08-deploy.md)。
+   鉴权已经做完了（S-3）：每个接口都要 token，只返回调用者自己的数据，**生产环境没配 Supabase 会直接启动失败**。所以现在的阻塞是「部署 + 建 Supabase 项目」，不再是「裸奔的 API」。
 3. **每个 target 要单独的 Bundle ID**，都要在开发者后台注册，并共享同一个 App Group：
    - `app.kiwi.finance` / `app.kiwi.finance.share` / `app.kiwi.finance.widget`
    - App Group：`group.app.kiwi.finance`
 
-打包前记得删掉两处 `NSAllowsLocalNetworking`（`apps/mobile/app.json` 和 widget 的 `Info.plist`）——那是给本地调试开的 HTTP 后门，上架前必须关。
+   这三个 id 和 App Group 都是从 `packages/brand/brand.json` 推导出来的，不用手填。
 
-之后是标准流程：Xcode → Product → Archive → Distribute App → App Store Connect → 在后台添加内测人员。
+打包前记得删掉两处 `NSAllowsLocalNetworking`（`apps/mobile/app.config.js` 和 widget 的 `Info.plist`）——那是给本地调试开的 HTTP 后门，上架前必须关。
+
+之后走 EAS：`eas build --profile production` → `eas submit`（档位见 `apps/mobile/eas.json`）。
 
 ---
 
