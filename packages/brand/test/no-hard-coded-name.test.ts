@@ -25,6 +25,8 @@ const PATTERNS = [
   'apps/*/index.html',
   'apps/*/app.config.js',
   'apps/mobile/native/**/*.swift',
+  'apps/mobile/native/**/Info.plist',
+  'apps/mobile/plugins/*.js',
   'packages/*/src/**/*.{ts,tsx}',
 ];
 

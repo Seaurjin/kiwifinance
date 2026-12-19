@@ -38,5 +38,8 @@ module.exports = {
         'com.apple.security.application-groups': [appGroup],
       },
     },
+    // Builds the Share Extension, the widget and the App Intents into the
+    // generated project, so `expo prebuild --clean` loses nothing.
+    plugins: ['./plugins/with-native-targets.js'],
   },
 };

@@ -21,7 +21,9 @@
     "react-native": "^0.87.1"
   },
   "devDependencies": {
+    "@expo/config-plugins": "^57.0.9",
     "@types/react": "^19.1.0",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "xcode": "^3.0.1"
   }
 }

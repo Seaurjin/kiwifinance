@@ -17,8 +17,10 @@ in the review queue for a person to confirm.
 
 > **Not compiled.** These sources were written in an environment with no macOS
 > and no Swift toolchain, so they have never been built or run. Treat the first
-> `⌘B` as part of the work. The TypeScript side (`../../src/native/shell.ts`
-> and its wiring in `../../App.tsx`) *is* typechecked by `pnpm typecheck`.
+> `⌘B` as part of the work. What *has* been verified is the project the config
+> plugin generates: `expo prebuild` runs on Linux, and the resulting
+> `project.pbxproj` was read back and checked target by target. The TypeScript
+> side is typechecked by `pnpm typecheck`.
 
 ## Why the files live here and not in `ios/`
 
@@ -41,52 +43,45 @@ KiwiWidget/         FR-CAP-07
 KiwiBridge/         the app's side of the App Group, called from JavaScript
 ```
 
-## Setting it up, once, on your Mac
+## Setting it up
+
+There is nothing to click. `expo prebuild` runs the config plugin in
+[`../../plugins/with-native-targets.js`](../../plugins/with-native-targets.js),
+which copies these sources into the generated project and creates both
+extension targets with their build settings, Info.plists, entitlements, App
+Group, target dependencies and the embed phase.
 
 ```bash
 pnpm install
-pnpm --filter @kiwi/mobile exec expo prebuild -p ios   # generates apps/mobile/ios
+pnpm --filter @kiwi/mobile exec expo prebuild -p ios --clean
 open apps/mobile/ios/*.xcworkspace
 ```
 
-Then, in Xcode:
+`apps/mobile/ios/` is generated and git-ignored: it is rebuilt from these
+files, so `--clean` loses nothing.
 
-**1. App Group on the app target.** Signing & Capabilities → **+ Capability** →
-App Groups → check `group.app.kiwi.finance`. `app.json` already declares the
-entitlement, so it should be there; add it if prebuild did not.
+### What the plugin does, and how to check it did
 
-**2. The bridge.** *Add Files to…* → `native/ios/KiwiBridge` and
-`native/ios/KiwiShared`, with **“Copy items if needed” unchecked** and *Create
-groups* selected. Target: the **app** only. Xcode will offer to create a
-bridging header when the `.m` lands — accept, and put this in it:
+| | Check in the generated project |
+|---|---|
+| Copies `KiwiShared`, the two extension folders, `KiwiIntents` and `KiwiBridge` into `ios/` | the folders exist beside `KiwiFinance/` |
+| Compiles `KiwiShared` into **all three** targets | each Sources phase lists `Brand.swift`, `KiwiAPI.swift`, `KiwiConfig.swift`, `CaptureOutbox.swift`, `Money.swift` |
+| Writes the brand values into every Info.plist | `AppBrandName`, `AppBrandShortName`, `AppBrandURLScheme`, `AppGroupIdentifier` |
+| Puts every target in the App Group | three `.entitlements` files naming `group.<bundleId>` |
+| Writes the bridging header and points Swift at it | `SWIFT_OBJC_BRIDGING_HEADER` in the app's build settings |
+| Makes the app depend on both extensions and embed them | two `PBXTargetDependency` entries and one **Embed App Extensions** phase containing both `.appex` |
 
-```objc
-#import <React/RCTBridgeModule.h>
-```
+That last row is the one with no error message when it is missing: an
+extension that builds but is not embedded installs nothing, the share sheet
+never appears, and Xcode reports success.
 
-**3. App Intents.** Add `native/ios/KiwiIntents/KiwiAppIntents.swift` to the
-**app** target. Intents must live in the app (or a dedicated extension) to be
-visible to Siri and Shortcuts.
+### What still needs doing by hand, once
 
-**4. Share Extension.** File → New → **Target… → Share Extension**, name it
-`KiwiShareExtension`. Then:
-
-- delete the generated `ShareViewController.swift` and `MainInterface.storyboard`
-- add `native/ios/KiwiShareExtension/ShareViewController.swift` to it
-- replace the generated `Info.plist` with `native/ios/KiwiShareExtension/Info.plist`
-- add the four `KiwiShared/*.swift` files to this target too (File Inspector →
-  Target Membership)
-- Signing & Capabilities → **+ Capability** → App Groups → the same group
-
-**5. Widget.** File → New → **Target… → Widget Extension**, name it
-`KiwiWidget`, with *Include Configuration App Intent* and *Include Live
-Activity* unchecked. Then the same four steps: delete the generated Swift file,
-add `native/ios/KiwiWidget/KiwiWidget.swift`, use our `Info.plist`, add
-`KiwiShared/*.swift` to the target, and add the App Group.
-
-**6. Deployment target** iOS 16.0 or later on all three targets (the widget
-uses `containerBackground` behind an `#available` check, so iOS 17 is not
-required).
+- **Signing.** Select your team on all three targets, or let EAS manage
+  credentials. Each extension needs its own App ID registered:
+  `<bundleId>`, `<bundleId>.share`, `<bundleId>.widget`, plus the App Group.
+- **Sign in with Apple**, when the Supabase side is configured — see
+  [`docs/07-supabase-setup.md`](../../../../docs/07-supabase-setup.md).
 
 ### Back Tap
 
@@ -129,6 +124,6 @@ so a development build can talk to an API on your machine over plain HTTP.
 - **No auth.** The API has no authentication yet, so neither does this. When
   it arrives, the token belongs in a Keychain group shared with the extensions,
   not in `UserDefaults` — `KiwiConfig` is where that goes.
-- **No config plugin.** The targets are added by hand in Xcode. An Expo config
-  plugin would make `expo prebuild --clean` reproducible and is worth writing
-  once the target layout stops changing.
+- **A compiled build.** Everything here is structural: the right files in the
+  right targets with the right settings. Whether the Swift compiles is the
+  first thing a Mac will tell you.

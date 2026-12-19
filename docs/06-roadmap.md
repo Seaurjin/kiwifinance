@@ -49,7 +49,7 @@
 | **S-3** | 账号与数据隔离（FR-ACC-01/02）：Supabase Auth（magic link + Sign in with Apple）、全表 RLS、API 与 MCP 校验 token 并按用户收敛查询、SQLite 保持本地优先（步骤见 [`07-supabase-setup.md`](./07-supabase-setup.md)）| ✅ 代码完成 | ⏸ 建 Supabase 项目需 Dave |
 | **S-4** | Gemini 提取接入 ModelRouter：服务端持密钥、图片端点承接 Share Extension outbox、模型零工具权限、严格 schema、stub 兜底 | ✅ 代码完成 | ⏸ Gemini API Key 需 Dave |
 | **S-5** | 评测框架：逐字段准确率、20 条合成样本、30+ 条注入用例，CI 在准确率 < 92% 或任一注入被突破时失败（`pnpm eval`）| ✅ 框架完成 | ⏸ 真实准确率跑分需 Key |
-| **S-6** | Expo config plugin（Share Extension / Widget / App Intents）+ `eas.json` 构建档位 | ⬜ 未开始 | 首次构建需 Expo + Apple 账号 |
+| **S-6** | Expo config plugin（Share Extension / Widget / App Intents）+ `eas.json` 构建档位 | ✅ 代码完成（prebuild 已跑通并逐项核对生成的工程）| ⏸ 首次构建需 Expo + Apple 账号 |
 | **S-7** | 部署配置：API 与 MCP（美国区）、静态 Web；Sentry 与 PostHog 走环境变量 | ⬜ 未开始 | 开托管账号需 Dave |
 | **S-8** | 落地页 + 等候名单（含推荐码，存 Postgres） | ⬜ 未开始 | 数据库与域名需 Dave |
 
