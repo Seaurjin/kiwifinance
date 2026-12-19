@@ -53,6 +53,9 @@ importers:
       '@kiwi/store':
         specifier: workspace:*
         version: link:../../packages/store
+      '@kiwi/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
       fastify:
         specifier: ^5.2.0
         version: 5.12.5
@@ -281,6 +284,8 @@ importers:
       '@kiwi/ledger':
         specifier: workspace:*
         version: link:../ledger
+
+  packages/telemetry: {}
 
 packages:
 

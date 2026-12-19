@@ -54,7 +54,7 @@ const json = <T = Record<string, any>>(response: { payload: string }): T =>
 
 describe('health and discovery', () => {
   it('reports the injected day, not the wall clock', async () => {
-    expect(json(await call({ url: '/health' }))).toEqual({ ok: true, today: TODAY });
+    expect(json(await call({ url: '/health' }))).toMatchObject({ ok: true, today: TODAY });
   });
 
   it('publishes the metric catalogue a planner or MCP client would read', async () => {

@@ -1,0 +1,8 @@
+{
+  "name": "@kiwi/telemetry",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Errors and product events, over HTTP, with no SDK and no financial data.",
+  "exports": { ".": "./src/index.ts" }
+}

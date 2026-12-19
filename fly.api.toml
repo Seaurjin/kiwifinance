@@ -1,0 +1,43 @@
+# The API. US region, because that is where the first market is and where the
+# Supabase project lives — a round trip across an ocean on every request is a
+# worse latency problem than anything in the code.
+
+app = "kiwi-api"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[build.args]
+  SERVICE = "api"
+
+[env]
+  SERVICE = "api"
+  PORT = "8787"
+  NODE_ENV = "production"
+  # A file on the volume rather than :memory:, so a restart is not a reset.
+  KIWI_DB = "/data/kiwi.db"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  # One machine that sleeps is right for a pre-launch app; it is the wrong
+  # answer the week there are users, and the line to change is this one.
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/health"
+
+[[mounts]]
+  source = "kiwi_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

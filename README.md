@@ -53,6 +53,7 @@ pnpm dev:mcp    # MCP Server on :8788/mcp
 
 | 文档 | 内容 |
 |---|---|
+| **[`docs/08-deploy.md`](docs/08-deploy.md)** | 部署：API/MCP 上 Fly（美国区）、Web 上静态托管、监控与「财务数据不出进程」的规则 |
 | **[`docs/07-supabase-setup.md`](docs/07-supabase-setup.md)** | 账号体系要 Dave 做的那几步：建项目、跑 RLS schema、打开两种登录 |
 | **[`docs/06-roadmap.md`](docs/06-roadmap.md)** | **Sprint 1 工作板** —— 已定决策（R-n）、任务与状态（S-n）、等 Dave 的账号与成本（W-n）|
 | **[`docs/05-how-to-run.md`](docs/05-how-to-run.md)** | **如何运行与测试** —— 网页版 5 分钟跑起来、测试、MCP 联调、iOS 真机与 TestFlight、常见问题 |

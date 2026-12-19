@@ -19,6 +19,7 @@ export default defineConfig({
       '@kiwi/report-spec': pkg('report-spec'),
       '@kiwi/planner': pkg('planner'),
       '@kiwi/store': pkg('store'),
+      '@kiwi/telemetry': pkg('telemetry'),
       '@kiwi/client': pkg('client'),
     },
   },

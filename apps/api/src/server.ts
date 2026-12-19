@@ -21,6 +21,7 @@ import { LedgerInvariantError, type Transaction } from '@kiwi/ledger';
 import { defaultRegistry } from '@kiwi/metrics';
 import { createExtractionRouter, type ExtractionSetup, type Region } from '@kiwi/model-router';
 import { QuestionEmptyError, TemplatePlanner, type Planner } from '@kiwi/planner';
+import { telemetryFromEnv, type Telemetry } from '@kiwi/telemetry';
 import {
   SpecValidationError,
   STANDARD_REPORTS,
@@ -72,6 +73,12 @@ export interface ServerOptions {
   readonly geminiApiKey?: string | undefined;
   /** Injected so a test can answer for Gemini without a key or a network. */
   readonly fetch?: typeof fetch | undefined;
+  /**
+   * Errors and product events. Defaults to whatever the environment
+   * configures, which is nothing at all in development. Never sees an amount,
+   * a merchant or an email — see @kiwi/telemetry.
+   */
+  readonly telemetry?: Telemetry;
 }
 
 interface LedgerParams {
@@ -91,6 +98,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
 
   const planner: Planner = options.planner ?? new TemplatePlanner();
   const verifier: TokenVerifier = options.verifier ?? createVerifier();
+  const telemetry: Telemetry = options.telemetry ?? telemetryFromEnv();
 
   /**
    * Every request but `/health` carries a user, and every query below is
@@ -121,7 +129,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   });
 
   // Domain errors carry the status they deserve; everything else is a 500.
-  app.setErrorHandler((error, _request, reply) => {
+  app.setErrorHandler((error, request, reply) => {
     if (error instanceof SpecValidationError) {
       return reply.status(422).send({ error: 'spec_invalid', violations: error.violations });
     }
@@ -143,6 +151,9 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       return reply.status(statusCode).send({ error: 'bad_request', message });
     }
     app.log.error(error);
+    // Reported, not awaited: a failing request must not wait on a telemetry
+    // endpoint, and the error has already been handled.
+    void telemetry.reportError(error, { route: request.routeOptions?.url ?? request.url, status: 500 });
     return reply.status(500).send({ error: 'internal', message });
   });
 
@@ -188,7 +199,11 @@ export function buildServer(options: ServerOptions): FastifyInstance {
 
   // -------------------------------------------------------------------------
 
-  app.get('/health', async () => ({ ok: true, today: options.today() }));
+  app.get('/health', async () => ({
+    ok: true,
+    today: options.today(),
+    release: process.env['GIT_COMMIT'] ?? 'dev',
+  }));
 
   app.get('/api/ledgers', async (request) => ({ ledgers: store.listLedgers(userOf(request).id) }));
 
@@ -424,6 +439,13 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       });
 
       const factSet = executeSpec(plan.spec, { snapshot, today: options.today() });
+
+      void telemetry.capture(
+        'report_planned',
+        { source: plan.source, template: plan.template ?? 'none', confidence: plan.confidence },
+        userOf(request).id,
+      );
+
       return { plan, factSet };
     },
   );
@@ -617,6 +639,14 @@ export function buildServer(options: ServerOptions): FastifyInstance {
         status: confidence !== null && confidence < 0.8 ? 'pending_review' : 'confirmed',
       });
     });
+
+    // Counts and a source, never a figure: how often capture is used is a
+    // product question, what was bought is not telemetry's business.
+    void telemetry.capture(
+      'capture_committed',
+      { drafts: created.length, source, pendingReview: created.filter((row) => row.status === 'pending_review').length },
+      userOf(request).id,
+    );
 
     return reply.status(201).send({ transactions: created });
   });
