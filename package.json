@@ -15,7 +15,8 @@
     "dev:mcp": "pnpm --filter @kiwi/mcp dev",
     "eval": "pnpm --filter @kiwi/eval eval",
     "dev:landing": "pnpm --filter @kiwi/landing dev",
-    "build:landing": "pnpm --filter @kiwi/landing build"
+    "build:landing": "pnpm --filter @kiwi/landing build",
+    "r2:retention": "node --experimental-transform-types --no-warnings scripts/r2-retention.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

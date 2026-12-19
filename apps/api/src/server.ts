@@ -21,6 +21,7 @@ import { LedgerInvariantError, type Transaction } from '@kiwi/ledger';
 import { defaultRegistry } from '@kiwi/metrics';
 import { createExtractionRouter, type ExtractionSetup, type Region } from '@kiwi/model-router';
 import { QuestionEmptyError, TemplatePlanner, type Planner } from '@kiwi/planner';
+import { receiptKey, storageFromEnv, type ReceiptStorage } from '@kiwi/storage';
 import { telemetryFromEnv, type Telemetry } from '@kiwi/telemetry';
 import {
   SpecValidationError,
@@ -89,6 +90,12 @@ export interface ServerOptions {
    * a merchant or an email — see @kiwi/telemetry.
    */
   readonly telemetry?: Telemetry;
+  /**
+   * Where a receipt image is kept. Defaults to whatever the environment
+   * configures, which is nowhere: NFR-S-04's "recognise without uploading" is
+   * the default rather than an option.
+   */
+  readonly storage?: ReceiptStorage;
 }
 
 interface LedgerParams {
@@ -109,6 +116,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   const planner: Planner = options.planner ?? new TemplatePlanner();
   const verifier: TokenVerifier = options.verifier ?? createVerifier();
   const telemetry: Telemetry = options.telemetry ?? telemetryFromEnv();
+  const storage: ReceiptStorage = options.storage ?? storageFromEnv();
 
   /**
    * Every request but `/health` carries a user, and every query below is
@@ -630,6 +638,38 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     }
 
     const mimeType = request.body.mimeType ?? 'image/jpeg';
+
+    /**
+     * The original, when there is somewhere to keep it (FR-CAP-09).
+     *
+     * Stored before the model is called, so a row that reaches the ledger
+     * always has its original behind it — the other order loses the image
+     * whenever extraction fails, which is exactly when somebody wants to look
+     * at it.
+     */
+    let provenanceId: string | null = null;
+    if (storage.enabled) {
+      const provenance = store.createProvenance({
+        ledgerId: ledger.id,
+        kind: 'screenshot',
+        ref: 'pending',
+        extractedBy: setup.describe,
+      });
+      const key = receiptKey({
+        ledgerId: ledger.id,
+        provenanceId: provenance.id,
+        contentType: mimeType,
+        today: options.today(),
+      });
+      await storage.put({
+        key,
+        body: Buffer.from(image.replace(/^data:[^;]+;base64,/, ''), 'base64'),
+        contentType: mimeType,
+      });
+      store.updateProvenanceRef(provenance.id, key);
+      provenanceId = provenance.id;
+    }
+
     const result = await setup.router.run<{ drafts: unknown[] }>({
       task: 'extract',
       region: options.region ?? 'global',
@@ -645,7 +685,40 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       drafts: result.output.drafts,
       extractedBy: `${result.provider}/${result.model}`,
       costUsd: result.costUsd,
+      // Passed back to the commit, so the row keeps the original it came from.
+      provenanceId,
+      originalKept: storage.enabled,
     };
+  });
+
+  /**
+   * The original behind a figure (FR-CAP-09).
+   *
+   * A short-lived signed link rather than the bytes: the API never becomes a
+   * proxy for image traffic, and the link is issued only after the row has
+   * been shown to belong to the caller.
+   */
+  app.get<{ Params: { id: string } }>('/api/transactions/:id/receipt', async (request, reply) => {
+    const transaction = requireOwnTransaction(request.params.id, request);
+    const provenance =
+      transaction.provenanceId === null ? null : store.getProvenance(transaction.provenanceId);
+
+    if (provenance === null || !provenance.ref.startsWith('receipts/')) {
+      return reply.status(404).send({
+        error: 'no_original',
+        message: 'There is no stored image behind this row.',
+      });
+    }
+
+    const url = await storage.linkTo(provenance.ref);
+    if (url === null) {
+      return reply.status(410).send({
+        error: 'original_gone',
+        message: 'Receipts are deleted after their retention period, and this one is past it.',
+      });
+    }
+
+    return { url, expiresInSeconds: 300, capturedAt: provenance.capturedAt };
   });
 
   /** Commit reviewed drafts. Each becomes a row with its provenance attached. */
@@ -654,6 +727,8 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     Body: {
       accountId: string;
       source?: NewTransaction['source'];
+      /** From extract-image: the row keeps the original it was read from. */
+      provenanceId?: string;
       provenanceRef?: string;
       extractedBy?: string;
       drafts: {
@@ -673,9 +748,11 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     const source = body.source ?? 'voice';
 
     const provenanceId =
-      source === 'manual'
-        ? null
-        : store.createProvenance({
+      body.provenanceId !== undefined && store.getProvenance(body.provenanceId) !== null
+        ? body.provenanceId
+        : source === 'manual'
+          ? null
+          : store.createProvenance({
             ledgerId: ledger.id,
             kind: source === 'voice' ? 'voice' : source === 'photo' ? 'photo' : 'screenshot',
             ref: body.provenanceRef ?? 'in-app capture',

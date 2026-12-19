@@ -16,6 +16,7 @@
     "@kiwi/model-router": "workspace:*",
     "@kiwi/planner": "workspace:*",
     "@kiwi/report-spec": "workspace:*",
+    "@kiwi/storage": "workspace:*",
     "@kiwi/store": "workspace:*",
     "@kiwi/telemetry": "workspace:*",
     "@fastify/cors": "^10.0.1",

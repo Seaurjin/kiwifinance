@@ -154,6 +154,8 @@ async function drainOutbox(
           accountId,
           source: capture.kind === 'image' ? 'screenshot' : 'share',
           extractedBy: read.extractedBy,
+          // Present only for an image: the row keeps the original it came from.
+          ...(read.provenanceId == null ? {} : { provenanceId: read.provenanceId }),
           drafts: read.drafts,
         });
         committed += read.drafts.length;
@@ -177,7 +179,7 @@ async function readCapture(
   client: KiwiClient,
   ledgerId: string,
   capture: PendingCapture,
-): Promise<{ drafts: Draft[]; extractedBy: string } | null> {
+): Promise<{ drafts: Draft[]; extractedBy: string; provenanceId?: string | null } | null> {
   if (capture.kind === 'text') {
     return capture.text === undefined ? null : client.extract(ledgerId, capture.text);
   }

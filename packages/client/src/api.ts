@@ -264,7 +264,13 @@ export class KiwiClient {
   extractImage(
     ledgerId: string,
     image: { base64: string; mimeType?: string; note?: string },
-  ): Promise<{ drafts: Draft[]; extractedBy: string }> {
+  ): Promise<{
+    drafts: Draft[];
+    extractedBy: string;
+    /** Set when the original was kept; pass it to `commit`. */
+    provenanceId: string | null;
+    originalKept: boolean;
+  }> {
     return this.#request(`/api/ledgers/${ledgerId}/capture/extract-image`, {
       method: 'POST',
       body: JSON.stringify({
@@ -277,12 +283,35 @@ export class KiwiClient {
 
   commit(
     ledgerId: string,
-    body: { accountId: string; source?: string; extractedBy?: string; drafts: Partial<Draft>[] },
+    body: {
+      accountId: string;
+      source?: string;
+      extractedBy?: string;
+      /** From `extractImage`, so the row keeps the image it was read from. */
+      provenanceId?: string | null;
+      drafts: Partial<Draft>[];
+    },
   ): Promise<{ transactions: Transaction[] }> {
     return this.#request(`/api/ledgers/${ledgerId}/capture/commit`, {
       method: 'POST',
       body: JSON.stringify(body),
     });
+  }
+
+  /**
+   * A short-lived link to the image behind a row (FR-CAP-09). Null when there
+   * is no original, or when its retention period has passed.
+   */
+  async receiptLink(transactionId: string): Promise<string | null> {
+    try {
+      const { url } = await this.#request<{ url: string }>(
+        `/api/transactions/${transactionId}/receipt`,
+      );
+      return url;
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 410)) return null;
+      throw error;
+    }
   }
 
   skillBundle(

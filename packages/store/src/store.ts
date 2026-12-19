@@ -311,6 +311,16 @@ export class LedgerStore {
     return provenance;
   }
 
+  /**
+   * Points a provenance row at where its original ended up.
+   *
+   * Two steps because the key contains the provenance id: the row has to
+   * exist before the object has a name.
+   */
+  updateProvenanceRef(id: string, ref: string): void {
+    this.#db.prepare(`UPDATE provenance SET ref = ? WHERE id = ?`).run(ref, id);
+  }
+
   getProvenance(id: string): Provenance | null {
     const row = this.#db.prepare(`SELECT * FROM provenance WHERE id = ?`).get(id) as Row | undefined;
     if (row === undefined) return null;

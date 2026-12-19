@@ -383,6 +383,157 @@ describe('reading an image', () => {
   });
 });
 
+describe('keeping the original', () => {
+  /** A storage that records what it was given, without an R2 account. */
+  function fakeStorage() {
+    const puts: { key: string; bytes: number; contentType: string }[] = [];
+    return {
+      puts,
+      storage: {
+        enabled: true,
+        describe: 'receipts: fake bucket, deleted after 30 days',
+        put: async (input: { key: string; body: Uint8Array; contentType: string }) => {
+          const stored = { key: input.key, bytes: input.body.byteLength, contentType: input.contentType };
+          puts.push(stored);
+          return stored;
+        },
+        linkTo: async (key: string): Promise<string | null> =>
+          `https://example.invalid/${key}?signature=x`,
+        remove: async () => {},
+        applyRetention: async () => {},
+      },
+    };
+  }
+
+  const geminiReply = (output: unknown) =>
+    (async () =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            { content: { parts: [{ text: JSON.stringify(output) }] }, finishReason: 'STOP' },
+          ],
+          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10 },
+        }),
+      }) as Response) as unknown as typeof fetch;
+
+  async function serverWithStorage(storage: ReturnType<typeof fakeStorage>['storage']) {
+    const server = buildServer({
+      store,
+      today: () => TODAY,
+      verifier: createLocalVerifier(),
+      geminiApiKey: 'test-key',
+      fetch: geminiReply({
+        drafts: [
+          { amountMinor: -1_280, currency: 'SGD', date: '2026-03-18', merchantName: 'Cafe', confidence: 0.93 },
+        ],
+      }),
+      storage,
+    });
+    await server.ready();
+    return server;
+  }
+
+  it('stores the image under a key with no identity in it', async () => {
+    const fake = fakeStorage();
+    const server = await serverWithStorage(fake.storage);
+
+    const response = await server.inject({
+      method: 'POST',
+      url: `/api/ledgers/${ledgerId}/capture/extract-image`,
+      headers: { authorization: `Bearer ${TOKEN}` },
+      payload: { imageBase64: Buffer.from('not-really-a-png').toString('base64'), mimeType: 'image/png' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(json(response).originalKept).toBe(true);
+    expect(fake.puts[0]?.key).toMatch(new RegExp(`^receipts/${ledgerId}/2026-03/[\\w-]+\\.png$`));
+    expect(fake.puts[0]?.bytes).toBeGreaterThan(0);
+    await server.close();
+  });
+
+  it('keeps the original even though the row is still only a draft', async () => {
+    // The other order loses the image whenever extraction fails, which is
+    // exactly when somebody wants to look at it.
+    const fake = fakeStorage();
+    const server = await serverWithStorage(fake.storage);
+
+    const extracted = json(
+      await server.inject({
+        method: 'POST',
+        url: `/api/ledgers/${ledgerId}/capture/extract-image`,
+        headers: { authorization: `Bearer ${TOKEN}` },
+        payload: { imageBase64: 'AAAA', mimeType: 'image/png' },
+      }),
+    );
+
+    const committed = json(
+      await server.inject({
+        method: 'POST',
+        url: `/api/ledgers/${ledgerId}/capture/commit`,
+        headers: { authorization: `Bearer ${TOKEN}` },
+        payload: {
+          accountId,
+          source: 'screenshot',
+          provenanceId: extracted.provenanceId,
+          drafts: extracted.drafts,
+        },
+      }),
+    );
+
+    // The committed row points at the provenance the image route made, rather
+    // than at a second one with no image behind it.
+    expect(committed.transactions[0].provenanceId).toBe(extracted.provenanceId);
+
+    const receipt = await server.inject({
+      url: `/api/transactions/${committed.transactions[0].id}/receipt`,
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    expect(receipt.statusCode).toBe(200);
+    expect(json(receipt).url).toContain('signature=');
+    await server.close();
+  });
+
+  it('says there is no original for a row typed in by hand', async () => {
+    const recent = json(await call({ url: `/api/ledgers/${ledgerId}/transactions?limit=1` }));
+    const response = await call({ url: `/api/transactions/${recent.transactions[0].id}/receipt` });
+
+    expect(response.statusCode).toBe(404);
+    expect(json(response).error).toBe('no_original');
+  });
+
+  it('says the original is gone rather than pretending it never existed', async () => {
+    const fake = fakeStorage();
+    const server = await serverWithStorage({ ...fake.storage, linkTo: async () => null });
+
+    const extracted = json(
+      await server.inject({
+        method: 'POST',
+        url: `/api/ledgers/${ledgerId}/capture/extract-image`,
+        headers: { authorization: `Bearer ${TOKEN}` },
+        payload: { imageBase64: 'AAAA' },
+      }),
+    );
+    const committed = json(
+      await server.inject({
+        method: 'POST',
+        url: `/api/ledgers/${ledgerId}/capture/commit`,
+        headers: { authorization: `Bearer ${TOKEN}` },
+        payload: { accountId, source: 'screenshot', provenanceId: extracted.provenanceId, drafts: extracted.drafts },
+      }),
+    );
+
+    const receipt = await server.inject({
+      url: `/api/transactions/${committed.transactions[0].id}/receipt`,
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    // 410, not 404: it was there, and the retention rule removed it.
+    expect(receipt.statusCode).toBe(410);
+    await server.close();
+  });
+});
+
 describe('opening the ledger up', () => {
   it('packages a report as a Skill that runs somewhere else', async () => {
     const body = json(

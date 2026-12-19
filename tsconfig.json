@@ -31,6 +31,7 @@
       "@kiwi/model-router": ["packages/model-router/src/index.ts"],
       "@kiwi/report-spec": ["packages/report-spec/src/index.ts"],
       "@kiwi/planner": ["packages/planner/src/index.ts"],
+      "@kiwi/storage": ["packages/storage/src/index.ts"],
       "@kiwi/store": ["packages/store/src/index.ts"],
       "@kiwi/telemetry": ["packages/telemetry/src/index.ts"],
       "@kiwi/client": ["packages/client/src/index.ts"]
@@ -43,6 +44,7 @@
     "apps/api/test/**/*.ts",
     "apps/mcp/src/**/*.ts",
     "apps/mcp/test/**/*.ts",
+    "scripts/**/*.ts",
     "vitest.config.ts"
   ]
 }
