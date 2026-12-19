@@ -12,7 +12,7 @@ AI 原生的个人财务数据层。
 
 ## 当前状态
 
-**确定性内核 + 前后端 + MCP Server + 自然语言 Planner + 账号隔离已就位**（374 个测试，typecheck 干净）。
+**确定性内核 + 前后端 + MCP Server + Planner + 账号隔离 + 评测 + 部署配置已就位**（430 个测试，typecheck 干净）。
 
 详细步骤见 **[`docs/05-how-to-run.md`](docs/05-how-to-run.md)**。
 
@@ -42,10 +42,14 @@ pnpm dev:mcp    # MCP Server on :8788/mcp
 | **自然语言报表** | ✅ `@kiwi/planner`（一句话 → Report Spec → 引擎算数；中英文；无 Key 可跑） |
 | **账号与数据隔离** | ✅ `@kiwi/auth`（token 校验 + 会话续期 + 每接口按用户收敛；Postgres RLS schema 就绪）⏸ 需 Supabase 项目 |
 | **一处改名** | ✅ `@kiwi/brand`（改 `brand.json` 一个文件 + 跑测试即完成改名）|
+| **Gemini 提取** | ✅ `@kiwi/model-router`（零工具权限、严格 schema、图片端点、stub 兜底）⏸ 需 API Key |
+| **评测与注入对抗** | ✅ `@kiwi/eval`（20 条收据 + 32 条注入，`pnpm eval`）⏸ 92% 那道门需 Key |
+| **iOS 原生 target 自动生成** | ✅ Expo config plugin（prebuild 已跑通）⏸ 首次构建需 Mac/EAS |
+| **部署配置** | ✅ Dockerfile + Fly（美国区）+ 静态 Web；`@kiwi/telemetry` 无 SDK，财务数据不出进程 ⏸ 需托管账号 |
+| **落地页 + 等候名单** | ✅ `@kiwi/landing`（推荐码，端到端跑通）⏸ 需域名 |
 | MCP OAuth 2.1 + 动态注册 | ⬜ 需要部署授权服务器（当前为作用域 bearer token） |
-| 500+ 真实收据评测集 | ⬜ 需要真实票据素材 |
-| AI 提取 Spike + 准确率验证 | ⬜ 需要 API Key（当前走确定性 stub 提取器） |
-| Prompt injection 对抗测试 | ⬜ 用例集可先写，跑通需要模型 |
+| 500+ **真实**收据评测集 | ⬜ 需要真实票据素材（当前是 20 条合成样本）|
+| AI 提取准确率 ≥ 92% 验证 | ⬜ 需要 API Key |
 | iOS 原生扩展（Share Extension / App Intents / Widget） | ⚠️ Swift 源码 + Xcode 接入步骤已完成，**未编译**（需 Mac）|
 
 代码说明见 [`packages/README.md`](packages/README.md) 与 [`apps/README.md`](apps/README.md)。
@@ -100,4 +104,4 @@ packages/                                    apps/
 
 ## 下一步
 
-定下 [`docs/PRD.md` § 14 待决策](docs/PRD.md#14-待决策) 的 8 项（D-1 至 D-8），即可进入 Phase 0。
+见 **[`docs/06-roadmap.md`](docs/06-roadmap.md)**：Sprint 1 的 8 步已全部完成，剩下的全部卡在**开账号**这一件事上（§4 的 W-1 至 W-8，首年地板成本约 $535）。
