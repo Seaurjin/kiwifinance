@@ -7,6 +7,9 @@ const pkg = (name: string) =>
 export default defineConfig({
   resolve: {
     alias: {
+      // The longer specifier first: Vite matches aliases by prefix.
+      '@kiwi/brand/scan': fileURLToPath(new URL('./packages/brand/src/scan.ts', import.meta.url)),
+      '@kiwi/brand': pkg('brand'),
       '@kiwi/core': pkg('core'),
       '@kiwi/ledger': pkg('ledger'),
       '@kiwi/metrics': pkg('metrics'),

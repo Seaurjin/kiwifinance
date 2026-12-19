@@ -27,7 +27,7 @@
 | **R-3** | MCP **只读能力进 Plus**；**写入 MCP 与个人 API 进 Pro** | **关闭 D-3** |
 | **R-4** | iOS 构建走 **Expo EAS 云构建**，不本地出包 | 确认 D-1 选 Expo |
 | **R-5** | 海外模型 **只用 Gemini**，经 ModelRouter 调用，失败时回落到**确定性 stub**（不接 OpenAI 做容灾） | **关闭 D-5**；同时改变了现有路由表里的 OpenAI fallback |
-| **R-6** | 产品名**暂定沿用 "Kiwi Finance"**，但改名必须是**一处配置改完**的操作 | 缓解 D-7（商标仍需 Dave 去查）|
+| **R-6** | 产品名**暂定沿用 "Kiwi Finance"**，但改名必须是**一处配置改完**的操作（见 [`packages/brand/README.md`](../packages/brand/README.md)）| 缓解 D-7（商标仍需 Dave 去查）|
 | **R-7** | 工程纪律：分支 `claude/kiwi-finance-research-plan-9tnwgk`；**一步一提交**；`pnpm test` 与 `pnpm typecheck` 必须绿；密钥一律走环境变量并登记在 `.env.example`；**不开 PR、不合 main** | — |
 
 ### 仍然悬而未决
@@ -45,7 +45,7 @@
 | # | 任务 | 状态 | 卡在谁 |
 |---|---|---|---|
 | **S-1** | 本文档：工作板 | ✅ 完成 | — |
-| **S-2** | 单一产品名配置（显示名 / Bundle ID 前缀 / URL scheme / 网页标题 / MCP 服务名）+ 防硬编码测试 + 改名文档 | ⬜ 未开始 | — |
+| **S-2** | 单一产品名配置（显示名 / Bundle ID 前缀 / URL scheme / 网页标题 / MCP 服务名）+ 防硬编码测试 + 改名文档 | ✅ 完成 | — |
 | **S-3** | 账号与数据隔离（FR-ACC-01/02）：Supabase Auth（magic link + Sign in with Apple）、全表 RLS、API 与 MCP 校验 token 并按用户收敛查询、SQLite 保持本地优先 | ⬜ 未开始 | 建 Supabase 项目需 Dave |
 | **S-4** | Gemini 提取接入 ModelRouter：服务端持密钥、图片端点承接 Share Extension outbox、模型零工具权限、严格 schema、stub 兜底 | ⬜ 未开始 | Gemini API Key 需 Dave |
 | **S-5** | 评测框架：逐字段准确率、20 条合成样本、30+ 条注入用例，CI 在准确率 < 92% 或任一注入被突破时失败 | ⬜ 未开始 | 真实准确率跑分需 Key |

@@ -7,6 +7,7 @@
  * path, and no figure on screen was computed by this app.
  */
 
+import { BRAND } from '@kiwi/brand';
 import { KiwiClient, formatPeriod, isScalar, isSeries, type ReportPlan } from '@kiwi/client';
 import type { FactSet } from '@kiwi/report-spec';
 import type { Category, Ledger, Transaction } from '@kiwi/ledger';
@@ -143,7 +144,7 @@ export default function App() {
     return (
       <div className="app">
         <header className="masthead">
-          <div className="eyebrow">Kiwi Finance</div>
+          <div className="eyebrow">{BRAND.name}</div>
           <h1>Can’t reach the ledger</h1>
         </header>
         <p className="note error">{error}</p>
@@ -154,7 +155,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="masthead">
-        <div className="eyebrow">Kiwi Finance</div>
+        <div className="eyebrow">{BRAND.name}</div>
         <h1>{factSet?.specTitle ?? 'Ledger'}</h1>
         <p className="sub">
           {ledger?.name} ·{' '}
@@ -309,8 +310,8 @@ export default function App() {
         </h2>
         {mcpAccess.length === 0 ? (
           <p className="hint">
-            Nothing yet. Connect Kiwi to your own Claude or ChatGPT and every read it makes shows
-            up here — read-only unless you turn writing on.
+            Nothing yet. Connect {BRAND.shortName} to your own Claude or ChatGPT and every read it
+            makes shows up here — read-only unless you turn writing on.
           </p>
         ) : (
           <div className="rows">

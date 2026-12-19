@@ -104,7 +104,7 @@ struct AllowanceWidgetView: View {
     private var caption: String {
         switch entry.state {
         case .needsSetup:
-            return "Open Kiwi once"
+            return "Open \(Brand.shortName) once"
         case .stale:
             return "Last known figure"
         case .ready:
@@ -136,7 +136,7 @@ struct AllowanceWidgetView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         // Tapping the widget records something rather than just opening the
         // app: the shortest path from noticing a figure to correcting it.
-        .widgetURL(URL(string: "kiwi://capture"))
+        .widgetURL(Brand.deepLink("capture"))
     }
 
     private var medium: some View {
@@ -151,9 +151,11 @@ struct AllowanceWidgetView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Link(destination: URL(string: "kiwi://capture")!) {
-                    Label("Record something", systemImage: "plus.circle")
-                        .font(.caption)
+                if let capture = Brand.deepLink("capture") {
+                    Link(destination: capture) {
+                        Label("Record something", systemImage: "plus.circle")
+                            .font(.caption)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

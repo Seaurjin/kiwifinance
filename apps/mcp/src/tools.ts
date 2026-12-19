@@ -27,6 +27,7 @@ import {
   type FactSet,
 } from '@kiwi/report-spec';
 import type { LedgerStore } from '@kiwi/store';
+import { BRAND } from '@kiwi/brand';
 
 export type Scope = 'read' | 'write';
 
@@ -46,7 +47,7 @@ export class ScopeDeniedError extends Error {
   constructor(tool: string) {
     super(
       `"${tool}" needs the write scope, which this connection was not granted. ` +
-        `Kiwi connections are read-only unless the user turns writing on, and they can turn it off again at any time.`,
+        `${BRAND.name} connections are read-only unless the user turns writing on, and they can turn it off again at any time.`,
     );
     this.name = 'ScopeDeniedError';
   }

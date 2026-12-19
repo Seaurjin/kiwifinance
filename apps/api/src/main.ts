@@ -7,6 +7,7 @@
  */
 
 import { LedgerStore, seedDemo } from '@kiwi/store';
+import { BRAND } from '@kiwi/brand';
 import { buildServer } from './server.ts';
 
 const today = (): string => new Date().toISOString().slice(0, 10);
@@ -18,4 +19,4 @@ const app = buildServer({ store, today });
 const port = Number(process.env['PORT'] ?? 8787);
 
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`Kiwi API on http://localhost:${port}  ledger=${seeded.ledgerId}`);
+console.log(`${BRAND.name} API on http://localhost:${port}  ledger=${seeded.ledgerId}`);

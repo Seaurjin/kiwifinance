@@ -1,0 +1,11 @@
+{
+  "name": "@kiwi/brand",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The product's name, in one file. Renaming the product is an edit to brand.json and nothing else.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./brand.json": "./brand.json"
+  }
+}

@@ -13,6 +13,7 @@
 
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { LedgerStore, seedDemo } from '@kiwi/store';
+import { BRAND } from '@kiwi/brand';
 import Fastify from 'fastify';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { buildMcpServer } from './server.ts';
@@ -83,5 +84,5 @@ app.post('/mcp', async (request, reply) => {
 
 const port = Number(process.env['MCP_PORT'] ?? 8788);
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`Kiwi MCP on http://localhost:${port}/mcp  ledger=${seeded.ledgerId}`);
+console.log(`${BRAND.name} MCP on http://localhost:${port}/mcp  ledger=${seeded.ledgerId}`);
 console.log('Read-only token: demo-read   Read+write token: demo-write');

@@ -12,6 +12,7 @@
  */
 
 import type { ReportSpec } from './types.ts';
+import { BRAND, mcpServerName } from '@kiwi/brand';
 
 export interface SkillBundle {
   /** Directory name for the skill. */
@@ -68,10 +69,10 @@ export function exportReportAsSkill(
   options: SkillExportOptions = {},
 ): SkillBundle {
   const slug = slugify(name);
-  const server = options.mcpServerName ?? 'kiwi-finance';
+  const server = options.mcpServerName ?? mcpServerName;
 
   const description =
-    `Run the "${name}" report against the owner's Kiwi Finance ledger and read the result. ` +
+    `Run the "${name}" report against the owner's ${BRAND.name} ledger and read the result. ` +
     `Use when they ask about ${spec.blocks
       .flatMap((block) =>
         block.type === 'metric_row'
@@ -109,7 +110,7 @@ Call the \`kiwi_run_report\` tool on the \`${server}\` connector, passing the sp
 { "spec": <contents of spec.json>, "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" }
 \`\`\`
 
-If the connector is not available, ask the owner to add it from Kiwi's settings.
+If the connector is not available, ask the owner to add it from ${BRAND.shortName}'s settings.
 Without it there is no way to run this, and no figure should be produced from
 memory or estimated.
 
@@ -122,7 +123,7 @@ Two rules when writing about it:
 
 1. **Every number you write must appear in the fact set.** Do not add figures
    together, do not compute a percentage the fact set does not contain, and do
-   not carry a number over from a previous run. Kiwi checks narratives against
+   not carry a number over from a previous run. ${BRAND.shortName} checks narratives against
    the fact set and rejects any number it did not compute.
 2. **Say what basis a figure is on** when it matters — a converted amount at the
    rate paid is not the same measure as one at a common reporting rate.
@@ -136,7 +137,7 @@ reason; do not substitute an estimate.
     files: {
       'SKILL.md': skillMd,
       'spec.json': `${JSON.stringify(spec, null, 2)}\n`,
-      'README.md': `# ${name}\n\nExported from Kiwi Finance.\n\nDrop this folder into your agent's\nskills directory. It needs the \`${server}\` MCP connector to reach the ledger;\nthe spec itself contains no financial data, only the description of what to\ncompute.\n`,
+      'README.md': `# ${name}\n\nExported from ${BRAND.name}.\n\nDrop this folder into your agent's\nskills directory. It needs the \`${server}\` MCP connector to reach the ledger;\nthe spec itself contains no financial data, only the description of what to\ncompute.\n`,
     },
   };
 }

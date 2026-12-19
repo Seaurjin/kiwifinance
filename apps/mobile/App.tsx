@@ -9,6 +9,7 @@
  * API on :8787 (set EXPO_PUBLIC_API_URL to point at it from a device).
  */
 
+import { BRAND } from '@kiwi/brand';
 import { KiwiClient, formatPeriod, isScalar, isSeries } from '@kiwi/client';
 import type { Category, Ledger, Transaction } from '@kiwi/ledger';
 import type { ScalarFact, SeriesFact } from '@kiwi/metrics';
@@ -262,8 +263,8 @@ export default function App() {
             {waitingImages > 0 && (
               <Section theme={theme} title={`Shared screenshots · ${waitingImages}`}>
                 <Text style={[typeScale.meta, { color: theme.muted }]}>
-                  Held until Kiwi can read an image. They are not in any figure above, and nothing
-                  has been thrown away.
+                  Held until {BRAND.shortName} can read an image. They are not in any figure above,
+                  and nothing has been thrown away.
                 </Text>
               </Section>
             )}

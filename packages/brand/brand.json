@@ -1,0 +1,9 @@
+{
+  "name": "Kiwi Finance",
+  "shortName": "Kiwi",
+  "slug": "kiwi-finance",
+  "bundleId": "app.kiwi.finance",
+  "urlScheme": "kiwi",
+  "domain": "kiwi.finance",
+  "tagline": "Record it in one tap. Ask anything. Take your data anywhere."
+}

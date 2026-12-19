@@ -12,6 +12,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { LedgerStore } from '@kiwi/store';
 import { z } from 'zod';
 import { KiwiTools, ScopeDeniedError, type Session } from './tools.ts';
+import { mcpServerName } from '@kiwi/brand';
 
 const dateField = z
   .string()
@@ -40,7 +41,7 @@ function failure(error: unknown) {
 
 export function buildMcpServer(store: LedgerStore, session: Session): McpServer {
   const server = new McpServer(
-    { name: 'kiwi-finance', version: '0.1.0' },
+    { name: mcpServerName, version: '0.1.0' },
     {
       instructions:
         'This is one person\'s own financial ledger. Call kiwi_list_schema first: it lists the ' +

@@ -67,14 +67,14 @@ private struct ShareSheet: View {
 
                 case let .queued(what):
                     message(
-                        title: "Saved to Kiwi",
-                        body: "\(what) is waiting to be read. Open Kiwi and it will appear in the queue for you to confirm. It is not in any figure yet."
+                        title: "Saved to \(Brand.shortName)",
+                        body: "\(what) is waiting to be read. Open \(Brand.shortName) and it will appear in the queue for you to confirm. It is not in any figure yet."
                     )
 
                 case let .saved(count):
                     message(
                         title: count == 1 ? "Recorded 1 item" : "Recorded \(count) items",
-                        body: "They are waiting for you to confirm in Kiwi, so they move no figure until you do."
+                        body: "They are waiting for you to confirm in \(Brand.shortName), so they move no figure until you do."
                     )
 
                 case let .failed(reason):
@@ -82,7 +82,7 @@ private struct ShareSheet: View {
                 }
             }
             .padding()
-            .navigationTitle("Kiwi")
+            .navigationTitle(Brand.shortName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -115,14 +115,14 @@ private struct ShareSheet: View {
             }
             .listStyle(.plain)
 
-            Text("Nothing is recorded until you save, and what is saved waits for you to confirm in Kiwi.")
+            Text("Nothing is recorded until you save, and what is saved waits for you to confirm in \(Brand.shortName).")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             Button {
                 Task { await save(drafts) }
             } label: {
-                Text(busy ? "Saving…" : "Save to Kiwi").frame(maxWidth: .infinity)
+                Text(busy ? "Saving…" : "Save to \(Brand.shortName)").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .disabled(busy || drafts.isEmpty)
@@ -157,7 +157,7 @@ private struct ShareSheet: View {
                 let api = try KiwiAPI.fromSharedConfig()
                 let drafts = try await api.extract(text: text)
                 if drafts.isEmpty {
-                    state = .failed("No amount in that. Share something with a figure in it, or type it into Kiwi.")
+                    state = .failed("No amount in that. Share something with a figure in it, or type it into \(Brand.shortName).")
                 } else {
                     state = .drafts(drafts, extractedFrom: text)
                 }
@@ -177,11 +177,11 @@ private struct ShareSheet: View {
             )
             state = stored
                 ? .queued("That screenshot")
-                : .failed("Could not write to Kiwi's shared storage. Check that the App Group is enabled.")
+                : .failed("Could not write to \(Brand.shortName)'s shared storage. Check that the App Group is enabled.")
             return
         }
 
-        state = .failed("Kiwi can take a screenshot, a photo or some text.")
+        state = .failed("\(Brand.shortName) can take a screenshot, a photo or some text.")
     }
 
     @MainActor

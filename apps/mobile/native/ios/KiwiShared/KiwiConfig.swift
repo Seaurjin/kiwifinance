@@ -11,8 +11,9 @@
 import Foundation
 
 public enum KiwiConfig {
-    /// Must match the App Group capability on every target.
-    public static let appGroup = "group.app.kiwi.finance"
+    /// Read from the Info.plist the config plugin writes, so the group id
+    /// and the bundle id can never drift apart. See Brand.swift.
+    public static var appGroup: String { Brand.appGroup }
 
     /// Where captured files wait when there is no network.
     public static let outboxFolder = "Outbox"

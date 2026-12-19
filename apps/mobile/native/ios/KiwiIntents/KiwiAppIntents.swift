@@ -22,7 +22,7 @@ import Foundation
 struct LogExpenseIntent: AppIntent {
     static var title: LocalizedStringResource = "Record a purchase"
     static var description = IntentDescription(
-        "Say or type what you spent. Kiwi reads it into a draft and holds it for you to confirm."
+        "Say or type what you spent. \(Brand.shortName) reads it into a draft and holds it for you to confirm."
     )
 
     /// False: the whole point is not having to open the app.
@@ -50,7 +50,7 @@ struct LogExpenseIntent: AppIntent {
             // Keep what was said. A capture that is lost because the train
             // went into a tunnel is worse than one that waits.
             CaptureOutbox.add(PendingCapture(kind: .text, text: text, sourceApp: "Shortcuts"))
-            return .result(dialog: "Kiwi could not reach your ledger, so I have kept that to record when it can.")
+            return .result(dialog: "\(Brand.shortName) could not reach your ledger, so I have kept that to record when it can.")
         }
 
         guard !drafts.isEmpty else {
@@ -82,7 +82,7 @@ struct LogExpenseIntent: AppIntent {
 struct ShowAllowanceIntent: AppIntent {
     static var title: LocalizedStringResource = "What can I spend today?"
     static var description = IntentDescription(
-        "Reads back what today's budget leaves you. The figure is computed by Kiwi's engine, not on the phone."
+        "Reads back what today's budget leaves you. The figure is computed by \(Brand.shortName)'s engine, not on the phone."
     )
     static var openAppWhenRun: Bool = false
 

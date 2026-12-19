@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@kiwi/brand": "workspace:*",
     "@kiwi/core": "workspace:*",
     "@kiwi/metrics": "workspace:*",
     "@kiwi/model-router": "workspace:*",

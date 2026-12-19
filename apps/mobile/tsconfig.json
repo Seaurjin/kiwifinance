@@ -14,6 +14,7 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
+      "@kiwi/brand": ["../../packages/brand/src/index.ts"],
       "@kiwi/core": ["../../packages/core/src/index.ts"],
       "@kiwi/ledger": ["../../packages/ledger/src/index.ts"],
       "@kiwi/metrics": ["../../packages/metrics/src/index.ts"],

@@ -52,7 +52,7 @@ public enum KiwiAPIError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .notConfigured:
-            return "Open Kiwi once so it can tell this extension where your ledger is."
+            return "Open \(Brand.shortName) once so it can tell this extension where your ledger is."
         case let .http(status, message):
             return message.isEmpty ? "The ledger answered \(status)." : message
         case let .malformed(what):

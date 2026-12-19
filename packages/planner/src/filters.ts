@@ -10,6 +10,7 @@
  */
 
 import type { CurrencyCode } from '@kiwi/core';
+import { BRAND } from '@kiwi/brand';
 import type { MetricFilters } from '@kiwi/metrics';
 import type { Topic } from './topics.ts';
 import type { PlanCategory, PlanContext, PlanNote } from './types.ts';
@@ -34,7 +35,7 @@ const TAG_WORDS: readonly [RegExp, string][] = [
 const OUT_OF_SCOPE: readonly [RegExp, string][] = [
   [
     /forecast|predict|will i|next month|next year|expect to spend|预测|预计|未来|下个月会/i,
-    'Kiwi reports what was recorded, and does not forecast. This report covers a period that has already happened.',
+    `${BRAND.shortName} reports what was recorded, and does not forecast. This report covers a period that has already happened.`,
   ],
   [
     /average person|other people|compared to (?:others|everyone)|别人|平均水平|同龄人/i,

@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@kiwi/brand": "workspace:*",
     "@kiwi/client": "workspace:*",
     "@kiwi/core": "workspace:*",
     "@kiwi/ledger": "workspace:*",
