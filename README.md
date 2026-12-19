@@ -51,6 +51,7 @@ pnpm dev:mcp    # MCP Server on :8788/mcp
 
 | 文档 | 内容 |
 |---|---|
+| **[`docs/06-roadmap.md`](docs/06-roadmap.md)** | **Sprint 1 工作板** —— 已定决策（R-n）、任务与状态（S-n）、等 Dave 的账号与成本（W-n）|
 | **[`docs/05-how-to-run.md`](docs/05-how-to-run.md)** | **如何运行与测试** —— 网页版 5 分钟跑起来、测试、MCP 联调、iOS 真机与 TestFlight、常见问题 |
 | **[`docs/PRD.md`](docs/PRD.md)** | **产品需求文档 —— 需求的唯一真源。**编号化的功能/非功能需求、验收标准、发布计划、待决策项 |
 | [`docs/00-project-prompt.md`](docs/00-project-prompt.md) | 可直接粘贴给任何 AI 的项目上下文 prompt（自包含） |
