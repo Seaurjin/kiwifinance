@@ -80,6 +80,21 @@ describe('referrals', () => {
     expect(status).toMatchObject({ code: dave, position: 1, referrals: 2, total: 3 });
   });
 
+  it('numbers people in the order they arrived, even within one millisecond', async () => {
+    // An earlier version tied on the row's random id, so whoever joined
+    // second was sometimes told they were first.
+    const codes = [];
+    for (const email of ['a@example.com', 'b@example.com', 'c@example.com']) {
+      codes.push(json(await join({ email })).code);
+    }
+
+    const positions = [];
+    for (const code of codes) {
+      positions.push(json(await app.inject({ url: `/api/waitlist/${code}` })).position);
+    }
+    expect(positions).toEqual([1, 2, 3]);
+  });
+
   it('accepts a code that no longer exists rather than turning someone away', async () => {
     const response = await join({ email: 'ming@example.com', referredBy: 'NOSUCHCO' });
     expect(response.statusCode).toBe(201);

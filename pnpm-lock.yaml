@@ -41,6 +41,9 @@ importers:
       '@kiwi/ledger':
         specifier: workspace:*
         version: link:../../packages/ledger
+      '@kiwi/mcp':
+        specifier: workspace:*
+        version: link:../mcp
       '@kiwi/metrics':
         specifier: workspace:*
         version: link:../../packages/metrics

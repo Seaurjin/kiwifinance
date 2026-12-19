@@ -1,9 +1,12 @@
-# One image, four entry points.
+# One image, one process — for now.
 #
-# The API, the MCP server, the web app and the landing page share every
-# package they import, so building them separately would mean four installs,
-# four copies of the workspace and four chances to drift apart. `SERVICE`
-# picks which one runs, and Railway sets it per service.
+# Before there are paying users the API and the MCP server run together:
+# two Railway services cost twice as much as one and serve the same nobody.
+# `SERVICE` still picks which entry point runs, so splitting them apart again
+# is a variable change rather than a rewrite.
+#
+# The two static sites are not here at all. They are built by Cloudflare
+# Pages, which is free and which Cloudflare is already doing for this account.
 #
 # There is no build step: the apps run TypeScript directly on Node 22's own
 # type stripping, which is also how they run in development. One fewer
@@ -29,9 +32,6 @@ COPY apps/ apps/
 
 RUN pnpm install --frozen-lockfile --prod=false
 
-# The two static sites are built here; the servers need no build step at all.
-RUN pnpm build:web && pnpm build:landing
-
 # ---------------------------------------------------------------------------
 # What actually runs
 # ---------------------------------------------------------------------------
@@ -42,9 +42,10 @@ ENV NODE_ENV=production
 
 COPY --from=deps /app /app
 
-# Which service this container is: api, mcp, web or landing.
-# Set per service in .railway/railway.ts.
+# Which entry point runs: `api` (which also serves /mcp while KIWI_WITH_MCP is
+# set) or `mcp` on its own. Set in .railway/railway.ts.
 ENV SERVICE=api
+ENV KIWI_WITH_MCP=1
 
 # The commit, so an error in Sentry can be read against a known tree.
 ARG GIT_COMMIT=dev
@@ -53,13 +54,8 @@ ENV GIT_COMMIT=$GIT_COMMIT
 # Not root: nothing here needs to write outside the ledger's own file.
 USER node
 
-# Railway sets PORT; the fallbacks are for running the image by hand.
+# Railway sets PORT; the fallback is for running the image by hand.
 EXPOSE 8787
 EXPOSE 8788
-EXPOSE 8080
 
-# The two servers run TypeScript directly; the two sites are already built.
-CMD ["sh", "-c", "case \"$SERVICE\" in \\
-  web|landing) exec node --experimental-transform-types --no-warnings scripts/serve-static.ts \"apps/$SERVICE/dist\" ;; \\
-  *) exec node --experimental-transform-types --no-warnings \"apps/$SERVICE/src/main.ts\" ;; \\
-esac"]
+CMD ["sh", "-c", "exec node --experimental-transform-types --no-warnings \"apps/$SERVICE/src/main.ts\""]

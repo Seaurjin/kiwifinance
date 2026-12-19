@@ -36,9 +36,10 @@ const tables = [...sql.matchAll(/create table if not exists (\w+)/g)].map((match
  * writes nothing — which for the waitlist is exactly right: it is a list of
  * email addresses belonging to people who have no account yet, so there is no
  * owner to scope it to and nobody who should be able to enumerate it. Only
- * the service role, which bypasses RLS, touches it.
+ * the service role, which bypasses RLS, touches it. The same goes for
+ * `ai_usage`, which is the operator's model spend rather than anyone's data.
  */
-const DENY_ALL = new Set(['waitlist']);
+const DENY_ALL = new Set(['waitlist', 'ai_usage']);
 
 describe('the Postgres schema', () => {
   it('declares the tables the local schema has', () => {
@@ -57,6 +58,7 @@ describe('the Postgres schema', () => {
         'mcp_access_log',
         'fx_rate_cache',
         'waitlist',
+        'ai_usage',
       ]),
     );
   });

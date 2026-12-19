@@ -6,10 +6,15 @@
  * this is Infrastructure as Code: one file describing the whole environment,
  * applied with `railway config apply` after a plan you read first.
  *
- * Four services from one image. The API and the MCP server are separate so
- * that an AI hitting a rate limit on MCP cannot slow down the app its owner
- * is using; the two sites are separate so a landing-page deploy never touches
- * the app.
+ * **One service, on purpose.** The API and the MCP server run in the same
+ * process until there are paying users: two services cost twice as much and
+ * serve the same nobody, and the Hobby plan's included usage is the budget
+ * this has to fit inside. The two static sites are not here either — they are
+ * on Cloudflare Pages, which is free.
+ *
+ * Splitting them apart is the upgrade path, and it is a change to this file
+ * rather than to any code: a second `service(...)` with SERVICE: 'mcp' and
+ * KIWI_WITH_MCP unset. See docs/08-deploy.md for when that becomes worth it.
  *
  * What is deliberately *not* here: secrets. `preserve()` means the value
  * stays in Railway and is never written into this file or printed by a plan.
@@ -23,108 +28,69 @@ const REGION = 'us-west2';
 const REPO = 'Seaurjin/kiwifinance';
 const BRANCH = 'main';
 
-/** Set on every service, so an error in Sentry can be read against a tree. */
-const common = {
-  NODE_ENV: 'production',
-  GIT_COMMIT: '${{RAILWAY_GIT_COMMIT_SHA}}',
-};
-
-/** Secrets live in Railway. Declared here only so the file owns the key. */
-const secrets = {
-  SUPABASE_URL: preserve(),
-  SUPABASE_JWT_SECRET: preserve(),
-  SENTRY_DSN: preserve(),
-  POSTHOG_KEY: preserve(),
-};
-
 export default defineRailway(() => {
   /**
    * The ledger's SQLite file. Local-first means the server keeps one too, and
    * without a volume a deploy would be a reset.
+   *
+   * A volume keeps costing while the service sleeps — it is the one charge
+   * Serverless does not remove — so it is deliberately small.
    */
-  const data = volume('kiwi-data', { region: REGION, sizeMB: 2048 });
+  const data = volume('kiwi-data', { region: REGION, sizeMB: 1024 });
 
-  const api = service('api', {
+  const app = service('app', {
     source: github(REPO, { branch: BRANCH }),
     build: {
       builder: 'DOCKERFILE',
       dockerfilePath: 'Dockerfile',
-      // The two sites do not rebuild the API, and vice versa.
-      watchPatterns: ['apps/api/**', 'apps/mcp/**', 'packages/**', 'Dockerfile', 'pnpm-lock.yaml'],
+      // The static sites build on Cloudflare Pages, so a change to either of
+      // them must not rebuild this.
+      watchPatterns: [
+        'apps/api/**',
+        'apps/mcp/**',
+        'packages/**',
+        'Dockerfile',
+        'pnpm-lock.yaml',
+      ],
     },
     healthcheck: '/health',
     healthcheckTimeout: 30,
     replicas: { [REGION]: 1 },
     volumeMounts: { '/data': data },
     env: {
-      ...common,
-      ...secrets,
+      NODE_ENV: 'production',
+      GIT_COMMIT: '${{RAILWAY_GIT_COMMIT_SHA}}',
+
       SERVICE: 'api',
+      // Serves /mcp from this same process. Unset it the day MCP gets its own
+      // service, and nothing else changes.
+      KIWI_WITH_MCP: '1',
       KIWI_DB: '/data/kiwi.db',
+
+      // Secrets live in Railway. Declared only so this file owns the key.
+      SUPABASE_URL: preserve(),
+      SUPABASE_JWT_SECRET: preserve(),
       GEMINI_API_KEY: preserve(),
+      SENTRY_DSN: preserve(),
+      POSTHOG_KEY: preserve(),
+
       R2_ACCOUNT_ID: preserve(),
       R2_BUCKET: preserve(),
       R2_ACCESS_KEY_ID: preserve(),
       R2_SECRET_ACCESS_KEY: preserve(),
       R2_RETENTION_DAYS: '30',
-    },
-  });
 
-  const mcp = service('mcp', {
-    source: github(REPO, { branch: BRANCH }),
-    build: {
-      builder: 'DOCKERFILE',
-      dockerfilePath: 'Dockerfile',
-      watchPatterns: ['apps/mcp/**', 'packages/**', 'Dockerfile', 'pnpm-lock.yaml'],
-    },
-    replicas: { [REGION]: 1 },
-    env: {
-      ...common,
-      ...secrets,
-      SERVICE: 'mcp',
-      // Read-only: an outside AI reaches the same ledger file through the
-      // API's volume only once that is a shared database. Until then this
-      // service seeds its own, which is why it is not the one users write to.
-      KIWI_DB: '/tmp/kiwi.db',
-    },
-  });
-
-  const web = service('web', {
-    source: github(REPO, { branch: BRANCH }),
-    build: {
-      builder: 'DOCKERFILE',
-      dockerfilePath: 'Dockerfile',
-      watchPatterns: ['apps/web/**', 'packages/**', 'Dockerfile', 'pnpm-lock.yaml'],
-    },
-    replicas: { [REGION]: 1 },
-    env: {
-      ...common,
-      SERVICE: 'web',
-      // Build-time values: Vite inlines them, so a change needs a rebuild.
-      VITE_API_URL: '${{api.RAILWAY_PUBLIC_DOMAIN}}',
-      VITE_SUPABASE_URL: preserve(),
-      VITE_SUPABASE_ANON_KEY: preserve(),
-    },
-  });
-
-  const landing = service('landing', {
-    source: github(REPO, { branch: BRANCH }),
-    build: {
-      builder: 'DOCKERFILE',
-      dockerfilePath: 'Dockerfile',
-      watchPatterns: ['apps/landing/**', 'packages/brand/**', 'Dockerfile', 'pnpm-lock.yaml'],
-    },
-    replicas: { [REGION]: 1 },
-    env: {
-      ...common,
-      SERVICE: 'landing',
-      VITE_API_URL: '${{api.RAILWAY_PUBLIC_DOMAIN}}',
+      // The ceiling that makes a runaway model bill impossible. See
+      // @kiwi/model-router's budget guard: past it, extraction falls back to
+      // the deterministic parser rather than spending more.
+      AI_MONTHLY_BUDGET_USD: '10',
+      AI_USER_DAILY_CALLS: '50',
     },
   });
 
   return project('kiwi-finance', {
     // Railway sets its own RAILWAY_* variables, and PORT on every service.
     variables: { ignore: ['RAILWAY_*', 'PORT'] },
-    resources: [api, mcp, web, landing, data],
+    resources: [app, data],
   });
 });

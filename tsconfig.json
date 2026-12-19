@@ -27,6 +27,7 @@
       "@kiwi/core": ["packages/core/src/index.ts"],
       "@kiwi/eval": ["packages/eval/src/index.ts"],
       "@kiwi/ledger": ["packages/ledger/src/index.ts"],
+      "@kiwi/mcp/route": ["apps/mcp/src/route.ts"],
       "@kiwi/metrics": ["packages/metrics/src/index.ts"],
       "@kiwi/model-router": ["packages/model-router/src/index.ts"],
       "@kiwi/report-spec": ["packages/report-spec/src/index.ts"],

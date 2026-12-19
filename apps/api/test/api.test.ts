@@ -1,4 +1,5 @@
 import { createLocalVerifier } from '@kiwi/auth';
+import { createBudgetGuard } from '@kiwi/model-router';
 import { LedgerStore, seedDemo } from '@kiwi/store';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -380,6 +381,112 @@ describe('reading an image', () => {
       payload: {},
     });
     expect([400, 503]).toContain(response.statusCode);
+  });
+});
+
+describe('the spend ceiling', () => {
+  const geminiReply = (output: unknown) =>
+    (async () =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            { content: { parts: [{ text: JSON.stringify(output) }] }, finishReason: 'STOP' },
+          ],
+          // 1,000 in at $1.50/M and 200 out at $7.50/M is $0.003 — a realistic
+          // call. A deliberately huge one would trip the *per-call* ceiling in
+          // the task contract instead, which is a different guard.
+          usageMetadata: { promptTokenCount: 1_000, candidatesTokenCount: 200 },
+        }),
+      }) as Response) as unknown as typeof fetch;
+
+  const draft = { amountMinor: -4_500, currency: 'SGD', date: TODAY, merchantName: 'Shop', confidence: 0.9 };
+
+  async function serverWithBudget(monthlyUsd: number) {
+    const server = buildServer({
+      store,
+      today: () => TODAY,
+      verifier: createLocalVerifier(),
+      geminiApiKey: 'test-key',
+      fetch: geminiReply({ drafts: [draft] }),
+      budget: createBudgetGuard({
+        usage: store,
+        limits: { monthlyUsd, userDailyCalls: 1_000 },
+        // The suite runs on a frozen clock, so the guard reads the same month
+        // the store writes.
+        now: () => new Date(`${TODAY}T12:00:00.000Z`),
+      }),
+    });
+    await server.ready();
+    return server;
+  }
+
+  const extract = (server: FastifyInstance) =>
+    server.inject({
+      method: 'POST',
+      url: `/api/ledgers/${ledgerId}/capture/extract`,
+      headers: { authorization: `Bearer ${TOKEN}` },
+      payload: { text: 'groceries 45' },
+    });
+
+  const month = TODAY.slice(0, 7);
+
+  it('uses the model, and records what it cost', async () => {
+    const server = await serverWithBudget(100);
+
+    const body = json(await extract(server));
+
+    expect(body.extractedBy).toBe('google/gemini-3.7-flash');
+    expect(store.aiSpendThisMonth(month)).toBeCloseTo(0.003, 5);
+    await server.close();
+  });
+
+  it('falls back to the parser once the month is spent, rather than refusing', async () => {
+    store.recordAiUsage({ userId: 'user-a', task: 'extract', provider: 'google', model: 'm', costUsd: 5 });
+    const server = await serverWithBudget(1);
+
+    const body = json(await extract(server));
+
+    // The capture still works. It is just read less well, and says so.
+    expect(body.extractedBy).toBe('stub/deterministic');
+    expect(body.drafts[0].amountMinor).toBe(-4_500);
+    expect(body.withheld).toMatchObject({ reason: 'monthly_budget' });
+    await server.close();
+  });
+
+  it('does not charge for a call the parser served', async () => {
+    store.recordAiUsage({ userId: 'user-a', task: 'extract', provider: 'google', model: 'm', costUsd: 5 });
+    const before = store.aiSpendThisMonth(month);
+
+    const server = await serverWithBudget(1);
+    await extract(server);
+
+    expect(store.aiSpendThisMonth(month)).toBe(before);
+    await server.close();
+  });
+
+  it('stops one account spending the month in an afternoon', async () => {
+    const server = buildServer({
+      store,
+      today: () => TODAY,
+      verifier: createLocalVerifier(),
+      geminiApiKey: 'test-key',
+      fetch: geminiReply({ drafts: [draft] }),
+      budget: createBudgetGuard({
+        usage: store,
+        limits: { monthlyUsd: 100, userDailyCalls: 1 },
+        now: () => new Date(`${TODAY}T12:00:00.000Z`),
+      }),
+    });
+    await server.ready();
+
+    expect(json(await extract(server)).extractedBy).toBe('google/gemini-3.7-flash');
+    // The second call is over the per-user limit, with the month barely touched.
+    const second = json(await extract(server));
+    expect(second.extractedBy).toBe('stub/deterministic');
+    expect(second.withheld).toMatchObject({ reason: 'user_daily_calls' });
+    await server.close();
   });
 });
 

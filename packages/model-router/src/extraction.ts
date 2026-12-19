@@ -12,6 +12,7 @@
  */
 
 import { ModelRouter, type ProviderAdapter } from './router.ts';
+import type { BudgetGuard } from './budget.ts';
 import { sanitiseDrafts } from './sanitise.ts';
 import { DEFAULT_ROUTING, type RoutingTable } from './routing.ts';
 import type { Region } from './contracts.ts';
@@ -27,11 +28,21 @@ export interface ExtractionOptions {
   readonly today: string;
   readonly fetch?: typeof fetch | undefined;
   readonly model?: string | undefined;
+  /**
+   * The spend ceiling. When it says no, this router is built without the
+   * model at all, so the request is served by the parser rather than
+   * refused — a capture still works, it is just read less well.
+   */
+  readonly budget?: BudgetGuard | undefined;
+  /** Whose call this is, for the per-user limit. */
+  readonly userId?: string | undefined;
 }
 
 export interface ExtractionSetup {
   readonly router: ModelRouter;
   readonly provider: 'gemini' | 'stub';
+  /** Set when a model was configured but the budget said no. */
+  readonly withheld?: { reason: string; detail: string } | undefined;
   /** One line for the startup log and for the API's own health output. */
   readonly describe: string;
   /** True when the extractor can read an image rather than only text. */
@@ -78,8 +89,17 @@ export function extractionRoutingTable(options: { model?: string; useModel?: boo
 
 export function createExtractionRouter(options: ExtractionOptions): ExtractionSetup {
   const stub = createStubExtractor({ baseCurrency: options.baseCurrency, today: options.today });
-  const hasKey = (options.apiKey ?? '') !== '';
+  const configured = (options.apiKey ?? '') !== '';
   const model = options.model ?? 'gemini-3.7-flash';
+
+  // Asked before the router is built, not inside it: past the cap there is no
+  // model in the table at all, so no code path can spend anything.
+  const decision =
+    configured && options.budget !== undefined
+      ? options.budget.check(options.userId ?? 'anonymous')
+      : ({ allowed: true } as const);
+
+  const hasKey = configured && decision.allowed;
   const table = extractionRoutingTable({ model, useModel: hasKey });
 
   const adapters = (
@@ -91,9 +111,14 @@ export function createExtractionRouter(options: ExtractionOptions): ExtractionSe
   return {
     router: new ModelRouter(table, adapters),
     provider: hasKey ? 'gemini' : 'stub',
+    ...(decision.allowed
+      ? {}
+      : { withheld: { reason: decision.reason, detail: decision.detail } }),
     describe: hasKey
       ? `extraction: ${model}, deterministic parser as fallback`
-      : 'extraction: deterministic parser (no GEMINI_API_KEY set)',
+      : decision.allowed
+        ? 'extraction: deterministic parser (no GEMINI_API_KEY set)'
+        : `extraction: deterministic parser — budget reached (${decision.detail})`,
     readsImages: hasKey,
   };
 }

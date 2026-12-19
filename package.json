@@ -16,7 +16,9 @@
     "eval": "pnpm --filter @kiwi/eval eval",
     "dev:landing": "pnpm --filter @kiwi/landing dev",
     "build:landing": "pnpm --filter @kiwi/landing build",
-    "r2:retention": "node --experimental-transform-types --no-warnings scripts/r2-retention.ts"
+    "r2:retention": "node --experimental-transform-types --no-warnings scripts/r2-retention.ts",
+    "deploy:web": "pnpm build:web && npx wrangler pages deploy apps/web/dist --project-name kiwi-web",
+    "deploy:landing": "pnpm build:landing && npx wrangler pages deploy apps/landing/dist --project-name kiwi-landing"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

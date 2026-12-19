@@ -1,0 +1,58 @@
+# Keeps the free Supabase project from pausing.
+#
+# A free project pauses after about a week of inactivity, and an app whose
+# database has paused looks, from outside, exactly like an app that is broken.
+# Unpausing is a button somebody has to notice they need to press.
+#
+# This runs from GitHub rather than from the API on purpose. Railway's
+# Serverless mode decides a service is idle by watching its *outbound*
+# traffic, so an app that pinged its own database on a timer would never sleep
+# — and the sleeping is what makes the hosting fit inside $5 a month. The ping
+# has to come from somewhere that is not paying for idle time.
+#
+# Needs two repository secrets: SUPABASE_URL and SUPABASE_ANON_KEY. The anon
+# key is publishable — every table is behind row-level security — but it lives
+# in secrets so the URL is not advertised in logs.
+
+name: Supabase keep-alive
+
+on:
+  schedule:
+    # Daily, at a minute nobody else picked. Weekly would be cutting it fine
+    # against a seven-day timer.
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Touch the project
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ]; then
+            echo "No Supabase project configured yet — nothing to keep alive."
+            exit 0
+          fi
+
+          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "authorization: Bearer ${SUPABASE_ANON_KEY}" \
+            "${SUPABASE_URL}/rest/v1/")
+
+          echo "PostgREST answered ${status}"
+
+          # 200 is the schema document; anything else means the project is
+          # already paused, the key has rotated, or the URL is wrong. All
+          # three are worth a red run rather than a silent pass.
+          if [ "${status}" != "200" ]; then
+            echo "::error::Supabase did not answer 200. The project may be paused."
+            exit 1
+          fi

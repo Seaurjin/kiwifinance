@@ -250,3 +250,28 @@ CREATE TABLE IF NOT EXISTS waitlist (
 CREATE UNIQUE INDEX IF NOT EXISTS waitlist_email_unique ON waitlist(lower(email));
 CREATE UNIQUE INDEX IF NOT EXISTS waitlist_code_unique ON waitlist(referral_code);
 CREATE INDEX IF NOT EXISTS waitlist_referred_by ON waitlist(referred_by_code);
+
+-- ---------------------------------------------------------------------------
+-- What the models have cost.
+--
+-- Appended once per paid call, and read by the budget guard before the next
+-- one. Pre-revenue this is the only thing standing between a loop somewhere
+-- and a bill nobody budgeted for, so it is a table rather than a counter in
+-- memory: a restart must not reset the month.
+--
+-- Cost is stored in micro-dollars as an integer, for the same reason money is
+-- stored in minor units everywhere else in this file.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS ai_usage (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  task       TEXT NOT NULL,
+  provider   TEXT NOT NULL,
+  model      TEXT NOT NULL,
+  cost_micro INTEGER NOT NULL DEFAULT 0,
+  at         TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ai_usage_by_month ON ai_usage(substr(at, 1, 7));
+CREATE INDEX IF NOT EXISTS ai_usage_by_user ON ai_usage(user_id, at);

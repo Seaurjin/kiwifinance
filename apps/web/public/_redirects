@@ -1,0 +1,6 @@
+# Cloudflare Pages.
+#
+# The app routes in the browser, so any path that is not a built file is the
+# app, served with 200 rather than a redirect — a redirect would change the
+# URL the app is trying to read.
+/*    /index.html   200

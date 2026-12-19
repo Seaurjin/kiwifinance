@@ -1,0 +1,11 @@
+# Cloudflare Pages.
+
+/assets/*
+  # Built names carry a content hash, so they can be kept forever.
+  cache-control: public, max-age=31536000, immutable
+
+/*
+  cache-control: no-cache
+  x-content-type-options: nosniff
+  referrer-policy: strict-origin-when-cross-origin
+  x-frame-options: DENY

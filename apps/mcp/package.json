@@ -18,5 +18,10 @@
     "@modelcontextprotocol/sdk": "^1.30.0",
     "fastify": "^5.2.0",
     "zod": "^3.24.1"
+  },
+  "exports": {
+    ".": "./src/server.ts",
+    "./route": "./src/route.ts",
+    "./tools": "./src/tools.ts"
   }
 }

@@ -339,6 +339,9 @@ create policy fx_rate_cache_read on fx_rate_cache for select using (auth.role() 
 
 create table if not exists waitlist (
   id               uuid primary key default gen_random_uuid(),
+  -- Arrival order, for the position somebody is told. A timestamp alone ties
+  -- when two people join in the same millisecond, and the id is random.
+  ordinal          bigserial not null,
   email            text not null,
   referral_code    text not null,
   referred_by_code text,
@@ -358,3 +361,29 @@ alter table waitlist force row level security;
 -- ordinary role reads nothing and writes nothing. Joining goes through the
 -- API, which runs as the service role for this one table, so the list cannot
 -- be enumerated by anyone holding an anon key.
+
+-- ---------------------------------------------------------------------------
+-- What the models have cost
+--
+-- Not a user's data: it is the operator's spend, recorded per user so one
+-- account cannot spend the month's budget on its own. Nobody reads it through
+-- an API token, so it has RLS forced and no policy, like the waitlist.
+-- ---------------------------------------------------------------------------
+
+create table if not exists ai_usage (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    text not null,
+  task       text not null,
+  provider   text not null,
+  model      text not null,
+  cost_micro bigint not null default 0,
+  at         timestamptz not null default now()
+);
+
+create index if not exists ai_usage_by_month on ai_usage(date_trunc('month', at));
+create index if not exists ai_usage_by_user on ai_usage(user_id, at);
+
+alter table ai_usage enable row level security;
+alter table ai_usage force row level security;
+
+-- Deliberately no policy: only the service role reads this.

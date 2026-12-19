@@ -808,6 +808,55 @@ export class LedgerStore {
   // -------------------------------------------------------------------------
 
   // -------------------------------------------------------------------------
+  // What the models have cost
+  //
+  // A table rather than a counter in memory: a restart must not reset the
+  // month, and before there is revenue this is the only thing between a loop
+  // somewhere and a bill nobody budgeted for.
+  // -------------------------------------------------------------------------
+
+  recordAiUsage(input: {
+    userId: string;
+    task: string;
+    provider: string;
+    model: string;
+    costUsd: number;
+  }): void {
+    this.#db
+      .prepare(
+        `INSERT INTO ai_usage (id, user_id, task, provider, model, cost_micro, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        randomUUID(),
+        input.userId,
+        input.task,
+        input.provider,
+        input.model,
+        // Micro-dollars, for the same reason money is in minor units: a float
+        // summed ten thousand times is not the number anyone expects.
+        Math.round(input.costUsd * 1_000_000),
+        this.#now(),
+      );
+  }
+
+  /** Dollars spent in the given month (YYYY-MM), across every user. */
+  aiSpendThisMonth(month: string): number {
+    const row = this.#db
+      .prepare(`SELECT COALESCE(SUM(cost_micro), 0) AS micro FROM ai_usage WHERE substr(at, 1, 7) = ?`)
+      .get(month) as Row | undefined;
+    return Number(row?.['micro'] ?? 0) / 1_000_000;
+  }
+
+  /** Paid calls one user has made since `since` (an ISO instant). */
+  aiCallsSince(userId: string, since: string): number {
+    const row = this.#db
+      .prepare(`SELECT COUNT(*) AS n FROM ai_usage WHERE user_id = ? AND at >= ?`)
+      .get(userId, since) as Row | undefined;
+    return Number(row?.['n'] ?? 0);
+  }
+
+  // -------------------------------------------------------------------------
   // The waitlist
   //
   // The one part of the store with no ledger behind it: these are people who
@@ -866,15 +915,20 @@ export class LedgerStore {
   /**
    * 1-based, by join time. What everybody asks first.
    *
-   * The id breaks ties: two people can join in the same millisecond, and a
-   * position that depends on which row the database happened to return would
-   * move about between requests.
+   * Insertion order breaks ties, because two people can join in the same
+   * millisecond. An earlier version tied on the row's id, which is a random
+   * UUID — so whoever joined second was sometimes told they were first, and
+   * the answer changed depending on which ids had been generated. Position
+   * has to follow the order people actually arrived in.
+   *
+   * SQLite gives that for free as `rowid`. The Postgres table carries an
+   * `ordinal bigserial` for the same purpose.
    */
   waitlistPosition(id: string): number {
     const row = this.#db
       .prepare(
         `SELECT COUNT(*) AS ahead FROM waitlist
-          WHERE (created_at, id) < (SELECT created_at, id FROM waitlist WHERE id = ?)`,
+          WHERE rowid < (SELECT rowid FROM waitlist WHERE id = ?)`,
       )
       .get(id) as Row | undefined;
     return Number(row?.['ahead'] ?? 0) + 1;

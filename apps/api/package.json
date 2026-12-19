@@ -12,6 +12,7 @@
     "@kiwi/brand": "workspace:*",
     "@kiwi/core": "workspace:*",
     "@kiwi/ledger": "workspace:*",
+    "@kiwi/mcp": "workspace:*",
     "@kiwi/metrics": "workspace:*",
     "@kiwi/model-router": "workspace:*",
     "@kiwi/planner": "workspace:*",

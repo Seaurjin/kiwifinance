@@ -19,7 +19,14 @@ import {
 import { minorUnitsPerMajor, period as makePeriod, monthOf, type IsoDate } from '@kiwi/core';
 import { LedgerInvariantError, type Transaction } from '@kiwi/ledger';
 import { defaultRegistry } from '@kiwi/metrics';
-import { createExtractionRouter, type ExtractionSetup, type Region } from '@kiwi/model-router';
+import {
+  createBudgetGuard,
+  createExtractionRouter,
+  limitsFromEnv,
+  type BudgetGuard,
+  type ExtractionSetup,
+  type Region,
+} from '@kiwi/model-router';
 import { QuestionEmptyError, TemplatePlanner, type Planner } from '@kiwi/planner';
 import { receiptKey, storageFromEnv, type ReceiptStorage } from '@kiwi/storage';
 import { telemetryFromEnv, type Telemetry } from '@kiwi/telemetry';
@@ -96,6 +103,12 @@ export interface ServerOptions {
    * the default rather than an option.
    */
   readonly storage?: ReceiptStorage;
+  /**
+   * The ceiling on model spend. Defaults to the environment's limits over
+   * this store. Past the cap, extraction falls back to the parser rather
+   * than refusing: a capture still works, it is just read less well.
+   */
+  readonly budget?: BudgetGuard;
 }
 
 interface LedgerParams {
@@ -117,6 +130,8 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   const verifier: TokenVerifier = options.verifier ?? createVerifier();
   const telemetry: Telemetry = options.telemetry ?? telemetryFromEnv();
   const storage: ReceiptStorage = options.storage ?? storageFromEnv();
+  const budget: BudgetGuard =
+    options.budget ?? createBudgetGuard({ usage: store, limits: limitsFromEnv() });
 
   /**
    * Every request but `/health` carries a user, and every query below is
@@ -572,13 +587,28 @@ export function buildServer(options: ServerOptions): FastifyInstance {
    * router itself is cheap; the model behind it is the expensive part and is
    * only reached when there is a key.
    */
-  function extractorFor(baseCurrency: string): ExtractionSetup {
+  function extractorFor(baseCurrency: string, userId: string): ExtractionSetup {
     return createExtractionRouter({
       baseCurrency,
       today: options.today(),
       apiKey: options.geminiApiKey ?? process.env['GEMINI_API_KEY'],
+      budget,
+      userId,
       ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
     });
+  }
+
+  /**
+   * Records what a call cost, so the next one is measured against it.
+   *
+   * Only paid calls: the parser is free, and counting it would make the
+   * per-user limit protect nothing.
+   */
+  function chargeFor(
+    userId: string,
+    result: { provider: string; model: string; costUsd: number },
+  ): void {
+    budget.record({ userId, task: 'extract', ...result });
   }
 
   /**
@@ -589,7 +619,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     '/api/ledgers/:ledgerId/capture/extract',
     async (request) => {
       const ledger = requireLedger(request.params.ledgerId, request);
-      const setup = extractorFor(ledger.baseCurrency);
+      const setup = extractorFor(ledger.baseCurrency, userOf(request).id);
 
       const result = await setup.router.run<{ drafts: unknown[] }>({
         task: 'extract',
@@ -597,10 +627,15 @@ export function buildServer(options: ServerOptions): FastifyInstance {
         input: { text: request.body.text ?? '' },
       });
 
+      chargeFor(userOf(request).id, result);
+
       return {
         drafts: result.output.drafts,
         extractedBy: `${result.provider}/${result.model}`,
         costUsd: result.costUsd,
+        // Set when a model was configured but the spend ceiling said no, so
+        // the client can say "read by the parser" rather than imply a model.
+        ...(setup.withheld === undefined ? {} : { withheld: setup.withheld }),
       };
     },
   );
@@ -621,7 +656,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     Body: { imageBase64?: string; mimeType?: string; note?: string };
   }>('/api/ledgers/:ledgerId/capture/extract-image', async (request, reply) => {
     const ledger = requireLedger(request.params.ledgerId, request);
-    const setup = extractorFor(ledger.baseCurrency);
+    const setup = extractorFor(ledger.baseCurrency, userOf(request).id);
 
     if (!setup.readsImages) {
       return reply.status(503).send({
@@ -680,6 +715,8 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       },
       images: [image.startsWith('data:') ? image : `data:${mimeType};base64,${image}`],
     });
+
+    chargeFor(userOf(request).id, result);
 
     return {
       drafts: result.output.drafts,
