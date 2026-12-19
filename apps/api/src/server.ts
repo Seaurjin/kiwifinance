@@ -19,12 +19,7 @@ import {
 import { minorUnitsPerMajor, period as makePeriod, monthOf, type IsoDate } from '@kiwi/core';
 import { LedgerInvariantError, type Transaction } from '@kiwi/ledger';
 import { defaultRegistry } from '@kiwi/metrics';
-import {
-  DEFAULT_ROUTING,
-  ModelRouter,
-  createStubExtractor,
-  type Region,
-} from '@kiwi/model-router';
+import { createExtractionRouter, type ExtractionSetup, type Region } from '@kiwi/model-router';
 import { QuestionEmptyError, TemplatePlanner, type Planner } from '@kiwi/planner';
 import {
   SpecValidationError,
@@ -70,6 +65,13 @@ export interface ServerOptions {
    * their own so two users can exist without a Supabase project.
    */
   readonly verifier?: TokenVerifier;
+  /**
+   * The Gemini key, server-side only. Absent means the deterministic parser,
+   * which is what the repository ships with and what the tests run against.
+   */
+  readonly geminiApiKey?: string | undefined;
+  /** Injected so a test can answer for Gemini without a key or a network. */
+  readonly fetch?: typeof fetch | undefined;
 }
 
 interface LedgerParams {
@@ -462,6 +464,23 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   // -------------------------------------------------------------------------
 
   /**
+   * The extractor for this ledger.
+   *
+   * Built per request because it needs the ledger's base currency and today's
+   * date, both of which decide how an amount with no currency is read. The
+   * router itself is cheap; the model behind it is the expensive part and is
+   * only reached when there is a key.
+   */
+  function extractorFor(baseCurrency: string): ExtractionSetup {
+    return createExtractionRouter({
+      baseCurrency,
+      today: options.today(),
+      apiKey: options.geminiApiKey ?? process.env['GEMINI_API_KEY'],
+      ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+    });
+  }
+
+  /**
    * Extraction. Returns drafts for review; nothing is written here.
    * Low confidence is not an error — it is what the confirmation queue is for.
    */
@@ -469,20 +488,9 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     '/api/ledgers/:ledgerId/capture/extract',
     async (request) => {
       const ledger = requireLedger(request.params.ledgerId, request);
-      const extractor = createStubExtractor({
-        baseCurrency: ledger.baseCurrency,
-        today: options.today(),
-      });
-      const captureRouter = new ModelRouter(
-        {
-          ...DEFAULT_ROUTING,
-          global: { ...DEFAULT_ROUTING.global, extract: { provider: 'stub', model: 'stub-parser' } },
-          cn: { ...DEFAULT_ROUTING.cn, extract: { provider: 'stub', model: 'stub-parser' } },
-        },
-        [extractor],
-      );
+      const setup = extractorFor(ledger.baseCurrency);
 
-      const result = await captureRouter.run<{ drafts: unknown[] }>({
+      const result = await setup.router.run<{ drafts: unknown[] }>({
         task: 'extract',
         region: options.region ?? 'global',
         input: { text: request.body.text ?? '' },
@@ -495,6 +503,57 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       };
     },
   );
+
+  /**
+   * Extraction from an image (FR-CAP-01/05).
+   *
+   * This is where the share sheet's outbox lands: a screenshot or a photo of
+   * a receipt, base64, read by a multimodal model. Without a key there is
+   * nothing that can read an image, and the route says so plainly rather than
+   * returning an empty list that reads like "no amounts found".
+   *
+   * The image is never stored by this route. It travels to the model and
+   * back; what persists is the draft the user confirms, with its provenance.
+   */
+  app.post<{
+    Params: LedgerParams;
+    Body: { imageBase64?: string; mimeType?: string; note?: string };
+  }>('/api/ledgers/:ledgerId/capture/extract-image', async (request, reply) => {
+    const ledger = requireLedger(request.params.ledgerId, request);
+    const setup = extractorFor(ledger.baseCurrency);
+
+    if (!setup.readsImages) {
+      return reply.status(503).send({
+        error: 'no_image_extractor',
+        message:
+          'Reading an image needs a model, and no GEMINI_API_KEY is configured. ' +
+          'The capture is kept; it can be read once a key is set.',
+      });
+    }
+
+    const image = request.body.imageBase64 ?? '';
+    if (image === '') {
+      return reply.status(400).send({ error: 'no_image', message: 'Send imageBase64.' });
+    }
+
+    const mimeType = request.body.mimeType ?? 'image/jpeg';
+    const result = await setup.router.run<{ drafts: unknown[] }>({
+      task: 'extract',
+      region: options.region ?? 'global',
+      input: {
+        text: request.body.note ?? '',
+        baseCurrency: ledger.baseCurrency,
+        today: options.today(),
+      },
+      images: [image.startsWith('data:') ? image : `data:${mimeType};base64,${image}`],
+    });
+
+    return {
+      drafts: result.output.drafts,
+      extractedBy: `${result.provider}/${result.model}`,
+      costUsd: result.costUsd,
+    };
+  });
 
   /** Commit reviewed drafts. Each becomes a row with its provenance attached. */
   app.post<{

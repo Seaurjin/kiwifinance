@@ -274,7 +274,7 @@ describe('capture', () => {
     expect(body.drafts).toHaveLength(3);
     expect(body.drafts[0]).toMatchObject({ amountMinor: -3_500, currency: 'SGD' });
     expect(body.drafts[1].categorySlug).toBe('rideshare');
-    expect(body.extractedBy).toBe('stub/stub-parser');
+    expect(body.extractedBy).toBe('stub/deterministic');
   });
 
   it('reads a currency symbol and a zero-decimal currency correctly', async () => {
@@ -296,7 +296,7 @@ describe('capture', () => {
       payload: {
         accountId,
         source: 'voice',
-        extractedBy: 'stub/stub-parser',
+        extractedBy: 'stub/deterministic',
         drafts: [
           { amountMinor: -3_500, currency: 'SGD', date: '2026-03-21', merchantName: 'lunch', categorySlug: 'restaurants', confidence: 0.75 },
           { amountMinor: -2_200, currency: 'SGD', date: '2026-03-21', merchantName: 'taxi', categorySlug: 'rideshare', confidence: 0.95 },
@@ -310,6 +310,76 @@ describe('capture', () => {
     expect(second.status).toBe('confirmed');
     expect(first.provenanceId).not.toBeNull();
     expect(store.getProvenance(first.provenanceId)?.kind).toBe('voice');
+  });
+});
+
+describe('reading an image', () => {
+  const geminiReply = (output: unknown) =>
+    (async () =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            { content: { parts: [{ text: JSON.stringify(output) }] }, finishReason: 'STOP' },
+          ],
+          usageMetadata: { promptTokenCount: 800, candidatesTokenCount: 120 },
+        }),
+      }) as Response) as unknown as typeof fetch;
+
+  it('says plainly that it cannot, when there is no model to read one', async () => {
+    const response = await call({
+      method: 'POST',
+      url: `/api/ledgers/${ledgerId}/capture/extract-image`,
+      payload: { imageBase64: 'AAAA' },
+    });
+
+    // An empty draft list would read as "no amounts found", which is a
+    // different and wrong answer.
+    expect(response.statusCode).toBe(503);
+    expect(json(response).error).toBe('no_image_extractor');
+  });
+
+  it('reads a receipt into drafts when there is', async () => {
+    const withModel = buildServer({
+      store,
+      today: () => TODAY,
+      verifier: createLocalVerifier(),
+      geminiApiKey: 'test-key',
+      fetch: geminiReply({
+        drafts: [
+          {
+            amountMinor: -1_280,
+            currency: 'SGD',
+            date: '2026-03-18',
+            merchantName: 'Common Man Coffee',
+            confidence: 0.93,
+          },
+        ],
+      }),
+    });
+    await withModel.ready();
+
+    const response = await withModel.inject({
+      method: 'POST',
+      url: `/api/ledgers/${ledgerId}/capture/extract-image`,
+      headers: { authorization: `Bearer ${TOKEN}` },
+      payload: { imageBase64: 'AAAA', mimeType: 'image/png' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(json(response).drafts[0]).toMatchObject({ amountMinor: -1_280, merchantName: 'Common Man Coffee' });
+    expect(json(response).extractedBy).toBe('google/gemini-3.7-flash');
+    await withModel.close();
+  });
+
+  it('refuses an empty body rather than calling the model with nothing', async () => {
+    const response = await call({
+      method: 'POST',
+      url: `/api/ledgers/${ledgerId}/capture/extract-image`,
+      payload: {},
+    });
+    expect([400, 503]).toContain(response.statusCode);
   });
 });
 

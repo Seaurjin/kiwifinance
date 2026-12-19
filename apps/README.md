@@ -36,6 +36,30 @@ computation, run once, in `@kiwi/metrics`.
 It also means adding a report is not a front-end task. A new standard report is
 a new Report Spec; both apps render it without changing a line.
 
+## What reads a receipt
+
+One function decides, from the environment:
+
+```
+GEMINI_API_KEY set     →  Gemini 3.7 Flash, with the parser behind it
+GEMINI_API_KEY absent  →  the deterministic parser alone
+```
+
+Three properties are enforced rather than hoped for. The request **never
+carries a tools field**, and the adapter refuses outright if a contract ever
+claims tools are allowed — a receipt is untrusted input, and a model with
+nothing to call has nothing it can be instructed into calling. The output is
+**JSON against a schema**, re-validated by the router against the contract's
+own schema afterwards. And the key is **read from the environment by the API
+and sent in a header**, so it never reaches a client or a proxy log.
+
+The fallback is the parser, not a second vendor (R-5): an outage degrades to
+"the parser had a go", which is a known quantity.
+
+`POST /api/ledgers/:id/capture/extract-image` is where a shared screenshot
+lands. Without a key it answers **503 and says why** rather than returning an
+empty list, because "no amounts found" is a different and wrong answer.
+
 ## The stub extractor
 
 `createStubExtractor` in `@kiwi/model-router` parses rather than predicts:

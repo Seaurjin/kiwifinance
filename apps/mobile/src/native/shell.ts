@@ -16,7 +16,7 @@
  * know whether the shell exists.
  */
 
-import type { KiwiClient } from '@kiwi/client';
+import type { Draft, KiwiClient } from '@kiwi/client';
 import type { FactSet } from '@kiwi/report-spec';
 import { NativeModules, Platform } from 'react-native';
 
@@ -25,6 +25,11 @@ export interface PendingCapture {
   kind: 'text' | 'image';
   text?: string;
   fileUri?: string;
+  /** The bytes, handed over by the bridge so no file API is needed here. */
+  imageBase64?: string;
+  mimeType?: string;
+  /** Set when the file was too big to hand over; it stays in the outbox. */
+  tooLarge?: boolean;
   sourceApp?: string;
   createdAt: string;
 }
@@ -50,9 +55,9 @@ const bridge: KiwiBridgeModule | undefined = (
 export const hasNativeShell = Platform.OS === 'ios' && bridge !== undefined;
 
 export interface ShellSyncResult {
-  /** Text captures that were read and written to the review queue. */
+  /** Captures that were read and written to the review queue. */
   committed: number;
-  /** Screenshots waiting for an extractor that can read an image. */
+  /** Images still waiting — too large, or no model configured to read them. */
   waitingImages: number;
 }
 
@@ -118,9 +123,10 @@ async function publishAllowance(
  * Reads the captures the extension could not send.
  *
  * Text goes through extract → commit, exactly as if it had been typed into
- * the capture bar, which means the server decides what needs confirming.
- * Images stay put: reading one needs a model the API does not have yet, and
- * silently dropping them would be worse than making the user wait.
+ * the capture bar. An image goes through the image extractor, which needs a
+ * model: without one the API answers 503 and the capture stays in the outbox,
+ * because silently dropping a receipt somebody shared is worse than making
+ * them wait.
  */
 async function drainOutbox(
   client: KiwiClient,
@@ -134,24 +140,50 @@ async function drainOutbox(
   let waitingImages = 0;
 
   for (const capture of captures) {
-    if (capture.kind !== 'text' || capture.text === undefined || accountId === '') {
-      if (capture.kind === 'image') waitingImages += 1;
-      continue;
-    }
+    if (accountId === '') break;
+
     try {
-      const { drafts, extractedBy } = await client.extract(ledgerId, capture.text);
-      if (drafts.length > 0) {
-        await client.commit(ledgerId, { accountId, source: 'share', extractedBy, drafts });
-        committed += drafts.length;
+      const read = await readCapture(client, ledgerId, capture);
+      if (read === null) {
+        if (capture.kind === 'image') waitingImages += 1;
+        continue;
       }
-      // Removed either way: an amountless note would otherwise be retried for
-      // ever. It is gone from the outbox, not from the ledger — it never
-      // reached the ledger.
+
+      if (read.drafts.length > 0) {
+        await client.commit(ledgerId, {
+          accountId,
+          source: capture.kind === 'image' ? 'screenshot' : 'share',
+          extractedBy: read.extractedBy,
+          drafts: read.drafts,
+        });
+        committed += read.drafts.length;
+      }
+
+      // Removed either way once it has been read: an amountless note would
+      // otherwise be retried for ever. It is gone from the outbox, not from
+      // the ledger — it never reached the ledger.
       await bridge.removePendingCapture(capture.id);
     } catch {
       // Leave it in the outbox and try again next time.
+      if (capture.kind === 'image') waitingImages += 1;
     }
   }
 
   return { committed, waitingImages };
+}
+
+/** Null means "not now" — the capture stays where it is. */
+async function readCapture(
+  client: KiwiClient,
+  ledgerId: string,
+  capture: PendingCapture,
+): Promise<{ drafts: Draft[]; extractedBy: string } | null> {
+  if (capture.kind === 'text') {
+    return capture.text === undefined ? null : client.extract(ledgerId, capture.text);
+  }
+  if (capture.imageBase64 === undefined) return null;
+  return client.extractImage(ledgerId, {
+    base64: capture.imageBase64,
+    ...(capture.mimeType !== undefined ? { mimeType: capture.mimeType } : {}),
+  });
 }

@@ -119,12 +119,13 @@ describe('run', () => {
       // Amount as a decimal string is exactly the shape that would put a
       // floating-point amount into the ledger.
       stubAdapter('google', () => ({ output: { drafts: [{ amountMinor: '45.00', currency: 'SGD', date: '2026-03-02', confidence: 0.9 }] } })),
-      stubAdapter('openai', () => okExtraction),
+      // R-5: the fallback is the deterministic parser, not a second vendor.
+      stubAdapter('stub', () => okExtraction),
     ]);
 
     const result = await router.run({ task: 'extract', region: 'global', input: {} });
 
-    expect(result.provider).toBe('openai');
+    expect(result.provider).toBe('stub');
     expect(result.attempts[0]?.error).toMatch(/does not match its contract/);
   });
 
@@ -143,11 +144,11 @@ describe('run', () => {
       stubAdapter('google', () => {
         throw new Error('503 from upstream');
       }),
-      stubAdapter('openai', () => okExtraction),
+      stubAdapter('stub', () => okExtraction),
     ]);
 
     const result = await router.run({ task: 'extract', region: 'global', input: {} });
-    expect(result.provider).toBe('openai');
+    expect(result.provider).toBe('stub');
     expect(result.attempts).toEqual([
       { provider: 'google', model: 'gemini-3.7-flash', error: '503 from upstream' },
     ]);

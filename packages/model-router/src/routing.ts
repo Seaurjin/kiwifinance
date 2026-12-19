@@ -54,16 +54,18 @@ export class RoutingComplianceError extends Error {
 export const DEFAULT_ROUTING: RoutingTable = {
   global: {
     classify: { provider: 'google', model: 'gemini-2.5-flash-lite' },
+    // R-5: one model provider, and a deterministic fallback rather than a
+    // second vendor. An outage degrades to "the parser had a go", which is a
+    // known quantity, instead of to a different model with different failure
+    // modes nobody has evaluated.
     extract: {
       provider: 'google',
       model: 'gemini-3.7-flash',
-      fallbacks: [{ provider: 'openai', model: 'gpt-5.6-terra' }],
+      fallbacks: [{ provider: 'stub', model: 'deterministic' }],
     },
-    plan: {
-      provider: 'google',
-      model: 'gemini-3.7-flash',
-      fallbacks: [{ provider: 'openai', model: 'gpt-5.6-terra' }],
-    },
+    // Planning has no stub adapter: @kiwi/planner falls back to its template
+    // planner one level up, which produces a valid spec rather than a guess.
+    plan: { provider: 'google', model: 'gemini-3.7-flash' },
     narrate: { provider: 'google', model: 'gemini-3.1-pro' },
   },
   cn: {

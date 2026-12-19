@@ -13,6 +13,7 @@
 
 import { BRAND } from '@kiwi/brand';
 import { createVerifier } from '@kiwi/auth';
+import { createExtractionRouter } from '@kiwi/model-router';
 import { LedgerStore, seedDemo } from '@kiwi/store';
 import { buildServer } from './server.ts';
 
@@ -32,6 +33,15 @@ await app.listen({ port, host: '0.0.0.0' });
 
 console.log(`${BRAND.name} API on http://localhost:${port}  ledger=${seeded.ledgerId}`);
 console.log(`auth: ${verifier.describe}`);
+console.log(
+  `${
+    createExtractionRouter({
+      baseCurrency: 'SGD',
+      today: today(),
+      apiKey: process.env['GEMINI_API_KEY'],
+    }).describe
+  }`,
+);
 if (verifier.mode === 'local') {
   console.log(`      send  Authorization: Bearer local:${DEMO_USER}`);
 }

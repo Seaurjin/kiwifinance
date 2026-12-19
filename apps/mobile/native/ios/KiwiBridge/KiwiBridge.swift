@@ -60,6 +60,12 @@ final class KiwiBridge: NSObject {
         resolve(nil)
     }
 
+    /// Images are handed over as base64 rather than as a path, so the
+    /// JavaScript side needs no file API — and so that an image too large to
+    /// send is refused here, where the size is known, rather than halfway
+    /// through an upload.
+    private static let maxImageBytes = 8 * 1024 * 1024
+
     /// What is waiting to be read. Each entry is still outside the ledger.
     @objc(pendingCaptures:rejecter:)
     func pendingCaptures(
@@ -73,7 +79,17 @@ final class KiwiBridge: NSObject {
                 "createdAt": capture.createdAt,
             ]
             if let text = capture.text { row["text"] = text }
-            if let url = CaptureOutbox.fileURL(for: capture) { row["fileUri"] = url.absoluteString }
+            if let url = CaptureOutbox.fileURL(for: capture) {
+                row["fileUri"] = url.absoluteString
+                if let data = try? Data(contentsOf: url) {
+                    if data.count <= Self.maxImageBytes {
+                        row["imageBase64"] = data.base64EncodedString()
+                        row["mimeType"] = url.pathExtension.lowercased() == "png" ? "image/png" : "image/jpeg"
+                    } else {
+                        row["tooLarge"] = true
+                    }
+                }
+            }
             if let sourceApp = capture.sourceApp { row["sourceApp"] = sourceApp }
             return row
         }

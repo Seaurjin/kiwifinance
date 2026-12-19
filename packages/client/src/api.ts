@@ -256,6 +256,25 @@ export class KiwiClient {
     });
   }
 
+  /**
+   * A screenshot or a photo, base64. Nothing is stored by this call: the
+   * image travels to the model and back, and what persists is the draft the
+   * user confirms.
+   */
+  extractImage(
+    ledgerId: string,
+    image: { base64: string; mimeType?: string; note?: string },
+  ): Promise<{ drafts: Draft[]; extractedBy: string }> {
+    return this.#request(`/api/ledgers/${ledgerId}/capture/extract-image`, {
+      method: 'POST',
+      body: JSON.stringify({
+        imageBase64: image.base64,
+        mimeType: image.mimeType ?? 'image/jpeg',
+        note: image.note ?? '',
+      }),
+    });
+  }
+
   commit(
     ledgerId: string,
     body: { accountId: string; source?: string; extractedBy?: string; drafts: Partial<Draft>[] },
