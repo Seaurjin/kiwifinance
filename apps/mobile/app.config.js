@@ -26,6 +26,10 @@ module.exports = {
     ios: {
       supportsTablet: true,
       bundleIdentifier: brand.bundleId,
+      // Adds the com.apple.developer.applesignin entitlement to the generated
+      // project. Without it the native sheet fails at runtime with an error
+      // that does not mention entitlements, which is a long afternoon.
+      usesAppleSignIn: true,
       infoPlist: {
         NSCameraUsageDescription: 'Photograph a receipt to record it.',
         NSPhotoLibraryUsageDescription: 'Read a payment screenshot to record it.',
@@ -40,6 +44,11 @@ module.exports = {
     },
     // Builds the Share Extension, the widget and the App Intents into the
     // generated project, so `expo prebuild --clean` loses nothing.
-    plugins: ['./plugins/with-native-targets.js'],
+    plugins: [
+      './plugins/with-native-targets.js',
+      // expo-secure-store asks for the Keychain; the session's refresh token
+      // is a long-lived credential and this is a finance app.
+      'expo-secure-store',
+    ],
   },
 };

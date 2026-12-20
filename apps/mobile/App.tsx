@@ -30,6 +30,8 @@ import {
 import { BarSeries, KpiRow, type DrillTarget } from './src/components/Facts.tsx';
 import { hasNativeShell, syncNativeShell } from './src/native/shell.ts';
 import { CaptureBar, TraceSheet, TransactionRows } from './src/components/Ledger.tsx';
+import { SignIn } from './src/components/SignIn.tsx';
+import { authApi, currentToken, sessionStore, signInConfigured } from './src/session.ts';
 import { useTheme, type as typeScale } from './src/theme.ts';
 
 // A simulator reaches the host through localhost; a real device needs the
@@ -38,10 +40,11 @@ const API_URL =
   process.env['EXPO_PUBLIC_API_URL'] ??
   (Platform.OS === 'ios' ? 'http://localhost:8787' : 'http://10.0.2.2:8787');
 
-// As on the web: a development token until there is a session to carry.
-const client = new KiwiClient(API_URL, {
-  token: process.env['EXPO_PUBLIC_API_TOKEN'] ?? 'local:demo',
-});
+// The token is a function, not a string: a session refreshes, and a client
+// that captured the string once would go on sending the expired one. With no
+// Supabase project configured this resolves to the development token, which
+// is what keeps the demo a one-command affair.
+const client = new KiwiClient(API_URL, { token: currentToken });
 
 const TABS = [
   { id: 'monthly_review', label: 'This month' },
@@ -51,6 +54,15 @@ const TABS = [
 
 export default function App() {
   const theme = useTheme();
+
+  /**
+   * Whether anybody is signed in.
+   *
+   * With no Supabase project configured there is nothing to sign in to and
+   * the development token stands in, so this starts true and the sign-in
+   * screen never appears. That is the local demo.
+   */
+  const [signedIn, setSignedIn] = useState(!signInConfigured || (sessionStore?.signedIn ?? false));
 
   const [ledger, setLedger] = useState<Ledger | null>(null);
   const [accountId, setAccountId] = useState('');
@@ -126,10 +138,18 @@ export default function App() {
   );
 
   useEffect(() => {
+    // Not before there is a session: every route needs one, so loading the
+    // ledger while signed out just produces a 401 and an error screen behind
+    // the sign-in sheet.
+    if (!signedIn) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     void run(reportId).finally(() => setLoading(false));
     // Tab changes call run() directly so the whole screen does not remount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [signedIn]);
 
   useEffect(() => {
     if (drill === null) {
@@ -144,6 +164,10 @@ export default function App() {
       cancelled = true;
     };
   }, [drill]);
+
+  if (!signedIn && authApi !== null && sessionStore !== null) {
+    return <SignIn api={authApi} store={sessionStore} onSignedIn={() => setSignedIn(true)} />;
+  }
 
   if (loading) {
     return (
