@@ -140,3 +140,55 @@ export function seedDemo(store: LedgerStore, today: IsoDate, options: SeedOption
 
   return { ledgerId: id, accountIds: { sgd: sgd.id, savings: savings.id, cny: cny.id, jpy: jpy.id } };
 }
+
+/** What a boot decided to do about demo data, and why — the startup log says it. */
+export interface DemoSeedDecision {
+  /** The ledger the startup line names, or null when there is none to name. */
+  readonly ledgerId: string | null;
+  /** One line for the log, so a surprising decision is visible rather than silent. */
+  readonly describe: string;
+}
+
+export interface SeedOnceOptions extends SeedOptions {
+  readonly env?: NodeJS.ProcessEnv | Record<string, string | undefined>;
+}
+
+/**
+ * Seed the demo ledger at most once, and never into production.
+ *
+ * `seedDemo` on its own is right for a test and for an in-memory dev server,
+ * both of which start empty every time. Against Railway's volume it is not:
+ * the database survives the restart, so an unconditional seed writes a *new*
+ * demo ledger on every boot — and with Serverless sleeping the service after
+ * ten idle minutes, a boot is an ordinary event. The file grows, and the
+ * ledger list fills with identical "Personal" ledgers nobody asked for.
+ *
+ * Two rules, in order:
+ *   1. production never seeds. Demo rows do not belong in a real database,
+ *      and a real user's ledgers come from their own sign-up.
+ *   2. anywhere else, seed only into an empty store.
+ *
+ * `KIWI_SEED_DEMO=1` overrides rule 1, for a staging deployment that wants
+ * something on screen.
+ */
+export function seedDemoOnce(
+  store: LedgerStore,
+  today: IsoDate,
+  options: SeedOnceOptions = {},
+): DemoSeedDecision {
+  const { env = process.env, ...seedOptions } = options;
+  const existing = store.listLedgers(seedOptions.ownerId);
+  const first = existing[0]?.id ?? null;
+
+  if (existing.length > 0) {
+    return { ledgerId: first, describe: `demo data: already present (${existing.length} ledger(s))` };
+  }
+
+  const forced = (env['KIWI_SEED_DEMO'] ?? '') !== '';
+  if (env['NODE_ENV'] === 'production' && !forced) {
+    return { ledgerId: null, describe: 'demo data: not seeded (production)' };
+  }
+
+  const seeded = seedDemo(store, today, seedOptions);
+  return { ledgerId: seeded.ledgerId, describe: 'demo data: seeded an empty store' };
+}

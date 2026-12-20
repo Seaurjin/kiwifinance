@@ -13,7 +13,8 @@
 
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { convert, fxRate, money, type FxRateSource, type IsoDate } from '@kiwi/core';
 import {
@@ -57,7 +58,33 @@ type DatabaseSyncCtor = new (path: string) => SqliteDatabase;
 
 const nodeRequire = createRequire(import.meta.url);
 
+/**
+ * Fail early, and say what to do about it.
+ *
+ * SQLite's own error for an unwritable directory is `SQLITE_CANTOPEN: unable
+ * to open database file`, which on a first deploy reads like a bug in the
+ * code rather than a mount that is not writable by this process. The check
+ * costs two syscalls at startup and turns that into a sentence naming the
+ * path, the variable that set it, and the fix.
+ */
+function ensureWritableDirectory(path: string): void {
+  const dir = dirname(path);
+  try {
+    mkdirSync(dir, { recursive: true });
+    accessSync(dir, constants.W_OK);
+  } catch (cause) {
+    throw new Error(
+      `Cannot write the ledger database at ${path}: the directory ${dir} is not ` +
+        `writable by this process (uid ${typeof process.getuid === 'function' ? process.getuid() : '?'}). ` +
+        `KIWI_DB points here. On Railway a mounted volume is owned by root, so either ` +
+        `run the container as root or set RAILWAY_RUN_UID=0 on the service.`,
+      { cause },
+    );
+  }
+}
+
 function openDatabase(path: string): SqliteDatabase {
+  if (path !== ':memory:') ensureWritableDirectory(path);
   const { DatabaseSync } = nodeRequire('node:sqlite') as { DatabaseSync: DatabaseSyncCtor };
   return new DatabaseSync(path);
 }

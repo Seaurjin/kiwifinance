@@ -18,7 +18,7 @@
 
 import { createVerifier } from '@kiwi/auth';
 import { BRAND } from '@kiwi/brand';
-import { LedgerStore, seedDemo } from '@kiwi/store';
+import { LedgerStore, seedDemoOnce } from '@kiwi/store';
 import Fastify from 'fastify';
 import { registerMcpRoute } from './route.ts';
 
@@ -27,7 +27,7 @@ const today = (): string => new Date().toISOString().slice(0, 10);
 const DEMO_USER = process.env['KIWI_DEMO_USER'] ?? 'demo';
 
 const store = LedgerStore.open(process.env['KIWI_DB'] ?? ':memory:');
-const seeded = seedDemo(store, today(), { ownerId: DEMO_USER });
+const demo = seedDemoOnce(store, today(), { ownerId: DEMO_USER });
 
 const verifier = createVerifier();
 
@@ -38,7 +38,11 @@ registerMcpRoute(app, { store, verifier, today });
 const port = Number(process.env['MCP_PORT'] ?? process.env['PORT'] ?? 8788);
 await app.listen({ port, host: '0.0.0.0' });
 
-console.log(`${BRAND.name} MCP on http://localhost:${port}/mcp  ledger=${seeded.ledgerId}`);
+console.log(
+  `${BRAND.name} MCP on http://localhost:${port}/mcp` +
+    (demo.ledgerId === null ? '' : `  ledger=${demo.ledgerId}`),
+);
+console.log(demo.describe);
 console.log(`auth: ${verifier.describe}`);
 if (verifier.mode === 'local') {
   console.log(`      read-only:  Bearer local:${DEMO_USER}`);

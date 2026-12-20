@@ -3,7 +3,8 @@
  *
  * Opens an in-memory ledger and seeds it, so `pnpm dev` gives a running API
  * with data in it and nothing to configure. Point KIWI_DB at a file to keep
- * the data between restarts.
+ * the data between restarts — and note that the seed then runs at most once,
+ * and never in production: see `seedDemoOnce`.
  *
  * The seeded ledger belongs to the development user, because every route is
  * scoped to an owner now. With no Supabase project configured the verifier
@@ -21,7 +22,7 @@ import { BRAND } from '@kiwi/brand';
 import { createVerifier } from '@kiwi/auth';
 import { createBudgetGuard, createExtractionRouter, limitsFromEnv } from '@kiwi/model-router';
 import { storageFromEnv } from '@kiwi/storage';
-import { LedgerStore, seedDemo } from '@kiwi/store';
+import { LedgerStore, seedDemoOnce } from '@kiwi/store';
 import { registerMcpRoute } from '@kiwi/mcp/route';
 import { buildServer } from './server.ts';
 
@@ -31,7 +32,7 @@ const DEMO_USER = process.env['KIWI_DEMO_USER'] ?? 'demo';
 const today = (): string => new Date().toISOString().slice(0, 10);
 
 const store = LedgerStore.open(process.env['KIWI_DB'] ?? ':memory:');
-const seeded = seedDemo(store, today(), { ownerId: DEMO_USER });
+const demo = seedDemoOnce(store, today(), { ownerId: DEMO_USER });
 
 const verifier = createVerifier();
 const storage = storageFromEnv();
@@ -45,7 +46,11 @@ const port = Number(process.env['PORT'] ?? 8787);
 
 await app.listen({ port, host: '0.0.0.0' });
 
-console.log(`${BRAND.name} API on http://localhost:${port}  ledger=${seeded.ledgerId}`);
+console.log(
+  `${BRAND.name} API on http://localhost:${port}` +
+    (demo.ledgerId === null ? '' : `  ledger=${demo.ledgerId}`),
+);
+console.log(demo.describe);
 console.log(`auth: ${verifier.describe}`);
 console.log(storage.describe);
 console.log(`${budget.describe} (spent so far: $${budget.spentThisMonth().toFixed(2)})`);

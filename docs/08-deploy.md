@@ -37,6 +37,75 @@ TestFlight 一旦装到别人手机上，`localhost` 和局域网 IP 就都不�
 
 ---
 
+## 第一次部署：顺序不能换
+
+第一次 `apply` 之所以会失败，九成是顺序错了。按这个来。
+
+### 为什么 Supabase 必须排在 Railway 前面
+
+`NODE_ENV=production` 且没配 Supabase 时，API **会拒绝启动**：
+
+```
+AuthError: No SUPABASE_URL or SUPABASE_JWT_SECRET is set,
+and local development tokens are refused in production.
+```
+
+这不是 bug，是 [`packages/auth/src/verify.ts`](../packages/auth/src/verify.ts) 里故意写的：
+线上**永远不会**悄悄退回「谁都能进」的开发模式。宁可起不来，也不能起来之后没有鉴权。
+
+代价是：密钥没配好就 `apply`，容器会起不来 → 健康检查一直失败 → 反复重启。
+所以 **Supabase 先建，密钥先设，最后才 apply**。
+
+### 步骤
+
+| # | 做什么 | 在哪里 | 卡住的话 |
+|---|---|---|---|
+| 1 | 建 Supabase 免费项目，拿 `SUPABASE_URL` 和 JWT Secret | Supabase 控制台 | 照 [`07-supabase-setup.md`](./07-supabase-setup.md) |
+| 2 | 建 Railway 项目并连 GitHub 仓库 | Railway 控制台 | 分支选 `main` |
+| 3 | `npm i -g @railway/cli` → `railway login` → `railway link` | 你的 Mac | `login` 会开浏览器 |
+| 4 | **先设密钥**：`SUPABASE_URL`、`SUPABASE_JWT_SECRET` | 控制台 Variables，或 `railway variables --set` | 名字必须一字不差 |
+| 5 | `railway config plan` —— **只读**，看它打算建什么 | 你的 Mac | 看到 service `app` + volume `kiwi-data` 才对 |
+| 6 | `railway config apply` | 你的 Mac | 这一步开始计费 |
+| 7 | 等构建完，验证（见下） | 你的 Mac | 失败看 Deploy Logs |
+| 8 | 开 **Serverless** 休眠 | 控制台 → Settings → Deploy | 这个开关不在 IaC 里 |
+
+### 验证
+
+```bash
+# 换成 Railway 给的域名
+HOST=https://app-production-xxxx.up.railway.app
+
+curl -s $HOST/health
+# 期望：{"ok":true,"today":"2026-12-20","release":"<commit sha>"}
+
+curl -s -o /dev/null -w "%{http_code}\n" $HOST/api/ledgers
+# 期望：401 —— 没带 token 就该被拒，这说明鉴权真的在
+```
+
+`release` 不是 `dev` 就说明 `GIT_COMMIT` 传进去了，Sentry 里的报错能对上代码。
+
+### 这一步**不要**设的东西
+
+- **`GEMINI_API_KEY` 先别设**。不设的话抽取自动走确定性解析器（启动日志会写
+  `extraction: deterministic parser`），功能在、花费为零。等准确率门槛（≥92%）过了再设。
+- **R2 的四个变量先别设**。不设的话收据图「识别完不上传」（NFR-S-04），
+  启动日志写 `receipts: not stored`。
+
+两样都是**少配一个变量就安全降级**，不是少配一个变量就崩。
+
+### 卷的权限
+
+Railway 把卷挂成 **root 所有**。官方文档原话：非 root UID 的镜像
+"will have permissions issues when performing operations within an attached volume"。
+所以 `Dockerfile` 里**没有** `USER node` —— 这是故意的，进程只往卷里写一个文件。
+
+真碰上了也不会让你猜：启动时会先检查 `KIWI_DB` 的目录能不能写，不能写就直接
+报出路径、变量名和解法，而不是 SQLite 那句看不懂的 `unable to open database file`。
+
+---
+
+---
+
 ## Lean：一个 Railway 服务
 
 | | |
@@ -178,11 +247,37 @@ Railway 自己有托管 Postgres，一行 `postgres("postgres")` 就能建。评
 
 ---
 
+## 镜像已经验证过了
+
+`docker build` 在这台机器上跑通，并且**按 Railway 的方式**起了起来：
+`NODE_ENV=production` + 一个 root 所有的卷挂在 `/data`。结果：
+
+| 验的什么 | 结果 |
+|---|---|
+| 构建 | 成功，镜像 506MB（基础镜像约 200MB + 依赖 161MB） |
+| 不装 React Native | 镜像里 expo / react-native 包数量 = **0**（过滤前依赖是 462MB，过滤后 161MB）|
+| 卷权限 | 以 root 运行，`/data/kiwi.db` 写入成功 |
+| `/health` | `{"ok":true,"today":"...","release":"abc1234"}` —— commit 确实传进去了 |
+| 未鉴权的 `/api/ledgers` | **401** |
+| 未鉴权的 `/mcp` | **401** |
+| 生产环境缺 Supabase 密钥 | **拒绝启动**，就是上面说的那个 AuthError |
+| 重启后数据还在 | 在，而且不会重复播种（见下）|
+
+### 顺手修掉的两个真会炸的问题
+
+1. **每次重启都多一个 demo 账本**。原来启动时无条件播种 demo 数据；内存库每次从零开始所以看不出来，挂上卷以后，**每重启一次就多一个一模一样的「Personal」账本**，文件一直涨。Serverless 十分钟空闲就睡，重启是家常便饭 —— 这个不修，卷迟早被垃圾填满。
+   现在的规则：**生产环境根本不播种**（demo 数据不该出现在真用户的库里），其它环境**只往空库里播种一次**。`KIWI_SEED_DEMO=1` 可以强制开（给 staging 用）。
+
+2. **pnpm 版本没锁**。`package.json` 里没有 `packageManager`，镜像里 corepack 会去下**当天最新的** pnpm —— 实测拉到了 pnpm 12，而 lockfile 是 pnpm 10 写的，并且 pnpm 12 已经不读 `pnpm.onlyBuiltDependencies` 了。**一行代码没改，哪天构建就坏了**。现在锁成 `pnpm@10.28.0`。
+
+> ⚠️ 这里的构建用了一个本机专用的临时 Dockerfile，只为把这台机器的代理证书塞进去（本机 HTTPS 走 MITM 代理，构建容器不信任它）。那个临时文件没有提交，Railway 的构建机是正常公网，不会遇到这个问题。
+
+---
+
 ## 还没做的
 
 | | 说明 |
 |---|---|
-| **镜像没构建过** | 这台机器没有 Docker daemon。`node apps/api/src/main.ts` 从仓库根目录跑通了（镜像里就是这条命令），**包括同进程的 `/mcp` 真实 JSON-RPC 握手**，但 `docker build` 本身未验证 |
 | **`railway config plan` 没跑过** | 需要账号。IaC 文件**对着真实的 `railway` SDK 通过了类型检查**，但没在真实 project 上 plan 过 |
 | **R2 签名没验过** | Signature V4 错一个字节就是 403，没有别的提示。有了 Key 之后第一件事就是传一张图试试 |
 | **CI** | 只有 Supabase 保活这一个 workflow。还应该跑 `pnpm test`、`pnpm typecheck`、`pnpm eval` |
