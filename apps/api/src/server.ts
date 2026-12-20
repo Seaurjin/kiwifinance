@@ -16,7 +16,13 @@ import {
   type AuthUser,
   type TokenVerifier,
 } from '@kiwi/auth';
-import { minorUnitsPerMajor, period as makePeriod, monthOf, type IsoDate } from '@kiwi/core';
+import {
+  isCurrencyCode,
+  minorUnitsPerMajor,
+  period as makePeriod,
+  monthOf,
+  type IsoDate,
+} from '@kiwi/core';
 import { LedgerInvariantError, type Transaction } from '@kiwi/ledger';
 import { defaultRegistry } from '@kiwi/metrics';
 import {
@@ -109,6 +115,16 @@ export interface ServerOptions {
    * than refusing: a capture still works, it is just read less well.
    */
   readonly budget?: BudgetGuard;
+  /**
+   * The base currency a brand-new account's first ledger gets, when the
+   * account holder has not been asked yet. Defaults to KIWI_DEFAULT_CURRENCY,
+   * and to USD when that is unset or not a currency code.
+   *
+   * This is a stopgap, not a feature: the first markets are the US, UK,
+   * Canada and Australia, and a server-wide default cannot be right for all
+   * of them. Asking during sign-up is the real answer (D-8 on the board).
+   */
+  readonly defaultCurrency?: string;
 }
 
 interface LedgerParams {
@@ -132,6 +148,16 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   const storage: ReceiptStorage = options.storage ?? storageFromEnv();
   const budget: BudgetGuard =
     options.budget ?? createBudgetGuard({ usage: store, limits: limitsFromEnv() });
+
+  /**
+   * Validated here rather than trusted at the point of use. `createLedger`
+   * does not check the code, so a typo in KIWI_DEFAULT_CURRENCY would not fail
+   * — it would write a ledger whose base currency is nonsense, and surface
+   * much later as a broken exponent or a refused conversion, a long way from
+   * the variable that caused it (P-2).
+   */
+  const configuredCurrency = options.defaultCurrency ?? process.env['KIWI_DEFAULT_CURRENCY'];
+  const baseCurrency = isCurrencyCode(configuredCurrency) ? configuredCurrency : 'USD';
 
   /**
    * Every request but `/health` carries a user, and every query below is
@@ -240,7 +266,30 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     release: process.env['GIT_COMMIT'] ?? 'dev',
   }));
 
-  app.get('/api/ledgers', async (request) => ({ ledgers: store.listLedgers(userOf(request).id) }));
+  /**
+   * A new account's first ledger.
+   *
+   * Nothing else in the API ever created a ledger — only the demo seed did —
+   * so a real signed-in user saw an empty list and no way out of it, which the
+   * web app rendered as "no ledger yet". The first GET now makes one.
+   *
+   * A GET that writes is not ideal, and it is deliberate: it is the one
+   * request every client makes first, and the alternative is every client
+   * having to know to POST before it can read. It writes at most once, only
+   * into an empty list, and `listLedgers` and `createLedger` are both
+   * synchronous, so inside one Node process nothing can interleave between
+   * them. That last clause stops being true the day this runs on Postgres or
+   * more than one replica, where it needs the ledger's own uniqueness
+   * constraint instead.
+   */
+  app.get('/api/ledgers', async (request) => {
+    const owner = userOf(request).id;
+    const ledgers = store.listLedgers(owner);
+    if (ledgers.length > 0) return { ledgers };
+    return {
+      ledgers: [store.createLedger({ name: 'My ledger', baseCurrency, ownerId: owner })],
+    };
+  });
 
   app.get<{ Params: LedgerParams }>('/api/ledgers/:ledgerId', async (request) => {
     const ledger = requireLedger(request.params.ledgerId, request);

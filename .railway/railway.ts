@@ -67,6 +67,13 @@ export default defineRailway(() => {
       KIWI_WITH_MCP: '1',
       KIWI_DB: '/data/kiwi.db',
 
+      // The base currency a new account's first ledger gets. `preserve()` rather
+      // than a literal on purpose: it is already set in Railway, and an apply
+      // that silently changed someone's existing ledgers' currency would be
+      // worse than one that leaves it alone. Unset on a fresh project, the API
+      // falls back to USD, which is the first market anyway.
+      KIWI_DEFAULT_CURRENCY: preserve(),
+
       // Secrets live in Railway. Declared only so this file owns the key.
       SUPABASE_URL: preserve(),
       SUPABASE_JWT_SECRET: preserve(),
