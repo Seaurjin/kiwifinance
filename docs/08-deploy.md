@@ -158,6 +158,14 @@ SPA 回退和缓存/安全头走 Pages 原生的 `_redirects` / `_headers`（在
 **环境变量**在 Pages 项目里设：`VITE_API_URL`（指向 Railway 给的 `*.up.railway.app`）、`VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY`。
 ⚠️ `VITE_*` 是**构建期**变量，改了要重新部署才生效。
 
+⚠️ **「直接上传 dist」这条路有个坑**：Pages 项目如果不是从 git 构建的，上面那三个变量就没有地方生效 —— 它们必须在**跑 `pnpm build:web` 的那台机器上**就已经设好，否则打出来的包里根本没有 Supabase 地址,登录界面不会出现,前端会退回开发用的本地 token。验证方法:
+
+```bash
+grep -c "supabase.co" apps/web/dist/assets/*.js   # 0 就是没打进去
+```
+
+所以要么把 Pages 项目接上 git 构建（推荐,变量在 Pages 里设一次就行）,要么每次本地构建前先 `export` 这三个变量。
+
 ---
 
 ## Lean：Supabase 免费档 + 保活
