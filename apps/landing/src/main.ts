@@ -18,6 +18,18 @@ const referredBy = new URLSearchParams(window.location.search).get('r')?.toUpper
 
 const root = document.querySelector<HTMLElement>('#root')!;
 
+/**
+ * Which page somebody joined from.
+ *
+ * The same form is on the home page and on every segment page, and the only
+ * way to know which of them is worth writing more of is to record it. The
+ * server clamps this to a slug, so it is sent as one.
+ */
+function sourceOfThisPage(): string {
+  const path = window.location.pathname.replace(/^\/+|\/+$/g, '');
+  return path === '' ? 'landing' : path;
+}
+
 const PRINCIPLES = [
   {
     title: 'Numbers never come from the model',
@@ -84,7 +96,18 @@ function render(): void {
     </footer>
   `;
 
-  document.querySelector<HTMLFormElement>('#join')!.addEventListener('submit', (event) => {
+  attachJoinForm();
+}
+
+/**
+ * Wire up whichever join form is on the page.
+ *
+ * There are two kinds of page here: this one, rendered by the script, and the
+ * segment pages, which are static HTML generated at build time and already
+ * carry the same form in their markup. Both end up here.
+ */
+function attachJoinForm(): void {
+  document.querySelector<HTMLFormElement>('#join')?.addEventListener('submit', (event) => {
     event.preventDefault();
     void join();
   });
@@ -111,7 +134,7 @@ async function join(): Promise<void> {
       body: JSON.stringify({
         email,
         ...(referredBy === '' ? {} : { referredBy }),
-        source: 'landing',
+        source: sourceOfThisPage(),
       }),
     });
 
@@ -167,4 +190,13 @@ function showJoined(code: string, position: number, referrals: number): void {
   });
 }
 
-render();
+/**
+ * A segment page arrives with its content already in the markup — it has to,
+ * because something that does not run the script is the whole audience for it
+ * — so the script must not paint over it. The form it carries is the tell.
+ */
+if (document.querySelector('#join') === null) {
+  render();
+} else {
+  attachJoinForm();
+}

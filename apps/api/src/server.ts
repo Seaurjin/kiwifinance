@@ -643,10 +643,25 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       }
 
       const referredBy = (request.body?.referredBy ?? '').trim().toUpperCase();
+
+      // `source` is whatever the page says it is, on a route anybody on the
+      // internet can post to. It is only ever read back as a label in a count,
+      // so it is either a page slug or nothing at all. Note what this does not
+      // do: it does not truncate. Trimming an over-long value to 64 characters
+      // would leave something that passes the pattern and means nothing, which
+      // is a row of noise rather than a row that was refused.
+      const offered = request.body?.source;
+      const source =
+        typeof offered === 'string' &&
+        offered.length <= 64 &&
+        /^[a-z0-9][a-z0-9/-]*$/.test(offered.trim())
+          ? offered.trim()
+          : null;
+
       const entry = store.joinWaitlist({
         email,
         referredByCode: referredBy === '' ? null : referredBy,
-        source: request.body?.source ?? null,
+        source,
       });
 
       void telemetry.capture('waitlist_joined', {

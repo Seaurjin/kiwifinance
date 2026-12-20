@@ -114,6 +114,36 @@ describe('referrals', () => {
   });
 });
 
+describe('the source label, which a stranger controls', () => {
+  /** Read back through the code the join handed out — no new API to do it. */
+  const sourceOf = async (email: string, source: unknown): Promise<string | null> => {
+    const response = await join({ email, source });
+    expect(response.statusCode).toBe(201);
+    return store.getWaitlistByCode(json<{ code: string }>(response).code)?.source ?? null;
+  };
+
+  it('keeps a page slug, which is the whole point of it', async () => {
+    expect(await sourceOf('a@example.com', 'multi-currency-expense-tracker')).toBe(
+      'multi-currency-expense-tracker',
+    );
+  });
+
+  it('drops anything that is not one, rather than turning anybody away', async () => {
+    const hostile = [
+      '<script>alert(1)</script>',
+      'Landing Page',
+      '../../etc/passwd',
+      'a'.repeat(500),
+      { nested: 'object' },
+    ];
+
+    for (const [index, value] of hostile.entries()) {
+      // Dropped, not rejected: nobody loses their place over a label.
+      expect(await sourceOf(`hostile-${index}@example.com`, value)).toBeNull();
+    }
+  });
+});
+
 describe('the rest of the API is unaffected', () => {
   it('still refuses everything else without a token', async () => {
     expect((await app.inject({ url: '/api/ledgers' })).statusCode).toBe(401);
