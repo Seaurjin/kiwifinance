@@ -2,8 +2,13 @@
  * Signing in.
  *
  * A six-digit code rather than a password: nothing to store, nothing to
- * leak, and no reset flow to build. The same email also contains a link, but
- * the code is what works when the link opens in a different browser.
+ * leak, and no reset flow to build.
+ *
+ * The same email carries a link, and until the Supabase project has its own
+ * SMTP it carries *only* a link — the templates that would add a code are
+ * locked without it. So this screen takes either: the code when there is one,
+ * or the link pasted in, which also covers the link opening in a browser the
+ * person is not signed in to.
  *
  * This screen only appears when a Supabase project is configured. Without one
  * the app runs on a development token and never shows it, which is what keeps
@@ -13,6 +18,7 @@
 import { BRAND } from '@kiwi/brand';
 import type { AuthApi, SessionStore } from '@kiwi/auth';
 import { useState } from 'react';
+import { sessionFromEmailLink } from '../session.ts';
 
 export function SignIn({
   api,
@@ -25,6 +31,7 @@ export function SignIn({
 }) {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
+  const [link, setLink] = useState('');
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +55,7 @@ export function SignIn({
         <h1>{sent ? 'Check your email' : 'Sign in'}</h1>
         <p className="sub">
           {sent
-            ? `We sent a six-digit code to ${email}. It is good for one hour.`
+            ? `We emailed ${email}. Enter the code, or paste the sign-in link from the email.`
             : BRAND.tagline}
         </p>
       </header>
@@ -101,6 +108,36 @@ export function SignIn({
             </button>
             <button type="button" className="quiet" onClick={() => setSent(false)}>
               Use another address
+            </button>
+          </form>
+        )}
+
+        {/*
+          Supabase's default email sends a link rather than a code until the
+          project has its own SMTP, and that link opens the project's Site URL
+          — which need not be this site. Pasting it works regardless of which
+          browser or which domain it was going to open in.
+        */}
+        {sent && (
+          <form
+            className="capture"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void run(async () => {
+                store.adopt(await sessionFromEmailLink(link));
+                onSignedIn();
+              });
+            }}
+          >
+            <input
+              type="url"
+              value={link}
+              placeholder="Paste the link from the email"
+              aria-label="Sign-in link from the email"
+              onChange={(event) => setLink(event.target.value)}
+            />
+            <button type="submit" disabled={busy || link.trim() === ''}>
+              {busy ? 'Checking…' : 'Sign in with link'}
             </button>
           </form>
         )}
