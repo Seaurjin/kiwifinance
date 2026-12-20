@@ -5,6 +5,37 @@
 
 ---
 
+## 状态：项目已经建好了
+
+| | |
+|---|---|
+| 项目 | `kiwi-finance`（Free 档，`us-east-1`，ACTIVE_HEALTHY）|
+| Project URL | `https://grzotzlpfmkxhlmxqwqc.supabase.co` |
+| 建表 | 已完成，两个 migration：`kiwi_initial_schema`、`owns_ledger_search_path` |
+| 安全扫描 | 只剩 `waitlist` 和 `ai_usage` 两条 **INFO** —— 「开了 RLS 但没有 policy」，这是**故意的**（只有 service role 读） |
+
+下面的「步骤」留着，是因为换项目或重建时还要照着走一遍。
+
+### 真实数据库上修掉的两个问题（已同步回仓库）
+
+1. **索引建不上去**。`date_trunc('month', at)` 里 `at` 是 `timestamptz`,这个重载是 `STABLE`（结果取决于会话时区）,Postgres 不允许非 immutable 的表达式进索引,直接报错。改成 `date_trunc('month', at at time zone 'UTC')`:先转成普通 `timestamp` 就命中 `IMMUTABLE` 的重载了 —— 而且 UTC 本来就是预算守卫统计月份用的时区,索引和查询这才对得上。
+
+2. **`owns_ledger` 没有锁 `search_path`**（Supabase 安全扫描报的）。不锁的话,函数里的 `ledger` 和 `auth.uid()` 会按**调用方**的 `search_path` 解析 —— 能自己设 `search_path` 的人就可以把 `ledger` 指向自己造的表,让这个判断恒为真。这是整个数据隔离的**唯一**判据,所以已加上 `set search_path = public, auth`。
+
+两条都加了回归测试（`packages/store/test/rls.test.ts`）—— 这台机器上没有 Postgres,只能静态守着。
+
+### 还需要你点的
+
+| | 在哪里 |
+|---|---|
+| **Email OTP（magic link）** | Authentication → Providers → Email |
+| **Apple 登录** | Authentication → Providers → Apple（要 Apple 开发者账号里的 Service ID / Key）|
+| **取 anon key 和 JWT Secret** | Settings → API。**别贴进聊天框** —— 直接填到 Railway 的 Variables 里 |
+
+---
+
+---
+
 ## 为什么必须有它
 
 现在 API 和 MCP 的每一个接口都要求带 token，并且只返回**调用者自己的数据**。

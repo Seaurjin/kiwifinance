@@ -110,6 +110,25 @@ describe('the Postgres schema', () => {
     }
   });
 
+  /**
+   * Both of these were found by applying this schema to a real Supabase
+   * project: the index was rejected outright, and the function drew a security
+   * advisory. Neither is visible without a Postgres, so they are pinned here.
+   */
+  it('pins owns_ledger to a search_path it does not get to choose', () => {
+    const definition = /create or replace function owns_ledger[\s\S]*?\$\$/.exec(sql)?.[0] ?? '';
+    expect(definition).not.toBe('');
+    expect(definition).toMatch(/set search_path = public, auth/);
+  });
+
+  it('indexes the model spend on an immutable expression', () => {
+    const index = /create index if not exists ai_usage_by_month[\s\S]*?;/.exec(sql)?.[0] ?? '';
+    expect(index).not.toBe('');
+    // date_trunc(text, timestamptz) is STABLE, so Postgres refuses it in an
+    // index; the cast to a plain timestamp is what makes it immutable.
+    expect(index).toMatch(/at at time zone 'UTC'/);
+  });
+
   it('grants no delete anywhere, because nothing is hard deleted', () => {
     expect(sql).not.toMatch(/for delete/);
   });

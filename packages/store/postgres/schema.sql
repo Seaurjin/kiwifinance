@@ -244,8 +244,15 @@ create policy ledger_owner_update on ledger for update
 -- No delete policy: rows are soft-deleted (FR-LED-12), so nothing is removed.
 
 -- One predicate, reused by every child table.
+--
+-- `set search_path` is not decoration. Without it the function resolves `ledger`
+-- and `auth.uid()` against whatever search_path the caller happens to have, so
+-- anyone able to set their own search_path could point `ledger` at a table they
+-- control and make this predicate return true. Supabase's own advisor flags the
+-- function without it.
 create or replace function owns_ledger(target uuid) returns boolean
-language sql stable security invoker as $$
+language sql stable security invoker
+set search_path = public, auth as $$
   select exists (select 1 from ledger where ledger.id = target and ledger.owner_id = auth.uid());
 $$;
 
@@ -380,7 +387,14 @@ create table if not exists ai_usage (
   at         timestamptz not null default now()
 );
 
-create index if not exists ai_usage_by_month on ai_usage(date_trunc('month', at));
+-- `at at time zone 'UTC'` is required, not stylistic: date_trunc(text, timestamptz)
+-- is STABLE, because its answer depends on the session's TimeZone, and Postgres
+-- refuses a non-immutable expression in an index. Converting to a plain
+-- timestamp first selects date_trunc(text, timestamp), which is IMMUTABLE — and
+-- UTC is also the month the budget guard counts in, so the index matches the
+-- query rather than merely compiling.
+create index if not exists ai_usage_by_month
+  on ai_usage(date_trunc('month', at at time zone 'UTC'));
 create index if not exists ai_usage_by_user on ai_usage(user_id, at);
 
 alter table ai_usage enable row level security;
