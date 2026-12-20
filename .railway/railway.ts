@@ -86,6 +86,11 @@ export default defineRailway(() => {
       R2_ACCESS_KEY_ID: preserve(),
       R2_SECRET_ACCESS_KEY: preserve(),
       R2_RETENTION_DAYS: '30',
+      R2_BACKUP_DAYS: '30',
+
+      // The secret POST /api/admin/backup requires; the nightly GitHub Actions
+      // job carries the same value. Unset, that route is shut rather than open.
+      KIWI_BACKUP_TOKEN: preserve(),
 
       // The ceiling that makes a runaway model bill impossible. See
       // @kiwi/model-router's budget guard: past it, extraction falls back to

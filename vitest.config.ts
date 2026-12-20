@@ -8,6 +8,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@kiwi/auth': pkg('auth'),
+      '@kiwi/backup': pkg('backup'),
       // The longer specifier first: Vite matches aliases by prefix.
       '@kiwi/brand/scan': fileURLToPath(new URL('./packages/brand/src/scan.ts', import.meta.url)),
       '@kiwi/brand': pkg('brand'),

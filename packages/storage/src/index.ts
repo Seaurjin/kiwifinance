@@ -42,6 +42,16 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 /** NFR-S-04. Days an uploaded receipt survives if nobody deletes it first. */
 export const DEFAULT_RETENTION_DAYS = 30;
 
+/**
+ * Days a nightly database backup is kept.
+ *
+ * Thirty dailies is the window in which someone notices that data went
+ * missing. It is not the same number as a receipt's thirty days and does not
+ * move with it: one is a privacy promise, the other is how far back a restore
+ * can reach.
+ */
+export const DEFAULT_BACKUP_DAYS = 30;
+
 /** How long a link to an original is good for. Long enough to open, not to share. */
 export const DEFAULT_LINK_SECONDS = 300;
 
@@ -61,8 +71,13 @@ export interface ReceiptStorage {
   /** A short-lived link. Null when storage is off or the object has expired. */
   linkTo(key: string, seconds?: number): Promise<string | null>;
   remove(key: string): Promise<void>;
-  /** Applies the retention rule to the bucket. Run once, at setup. */
-  applyRetention(days?: number): Promise<void>;
+  /**
+   * Applies every retention rule to the bucket. Run once, at setup.
+   *
+   * Takes all the rules at once because R2 replaces the configuration rather
+   * than merging into it — see `retentionRules`.
+   */
+  applyRetention(days?: { receipts?: number; backups?: number }): Promise<void>;
 }
 
 export interface R2Config {
@@ -73,6 +88,7 @@ export interface R2Config {
   /** Overridden in tests; otherwise derived from the account id. */
   readonly endpoint?: string | undefined;
   readonly retentionDays?: number | undefined;
+  readonly backupDays?: number | undefined;
 }
 
 /**
@@ -100,6 +116,21 @@ export function receiptKey(input: {
   return `receipts/${input.ledgerId}/${input.today.slice(0, 7)}/${input.provenanceId}.${extension}`;
 }
 
+/**
+ * The key a nightly backup is stored under.
+ *
+ * The date is the whole name, so a second run on the same day overwrites the
+ * first rather than doubling the bill, and a listing sorts chronologically on
+ * its own. Grouped by year so a prefix listing stays short once this has been
+ * running for a while.
+ */
+export function backupKey(date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error(`A backup key needs a YYYY-MM-DD date, not ${JSON.stringify(date)}.`);
+  }
+  return `backups/${date.slice(0, 4)}/${date}.db.gz`;
+}
+
 /** The rule R2 is asked to enforce. Separated out so a test can read it. */
 export function retentionRule(days: number): LifecycleRule {
   return {
@@ -109,6 +140,29 @@ export function retentionRule(days: number): LifecycleRule {
     Expiration: { Days: days },
     AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
   };
+}
+
+/** The same, for the nightly backups, which live under their own prefix. */
+export function backupRetentionRule(days: number): LifecycleRule {
+  return {
+    ID: `kiwi-backups-${days}-day-expiry`,
+    Status: 'Enabled',
+    Filter: { Prefix: 'backups/' },
+    Expiration: { Days: days },
+    AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
+  };
+}
+
+/**
+ * Every rule the bucket should have, together.
+ *
+ * PutBucketLifecycleConfiguration *replaces* the configuration rather than
+ * adding to it, so sending one rule silently deletes the other — which would
+ * mean either receipts that never expire or backups that never expire, and no
+ * error either way. The only safe call is one that sends all of them.
+ */
+export function retentionRules(days: { receipts: number; backups: number }): LifecycleRule[] {
+  return [retentionRule(days.receipts), backupRetentionRule(days.backups)];
 }
 
 /** What runs when nothing is configured, which is the repository's default. */
@@ -134,6 +188,7 @@ export function createNullStorage(reason = 'no R2 credentials set'): ReceiptStor
 export function createR2Storage(config: R2Config): ReceiptStorage {
   const endpoint = config.endpoint ?? `https://${config.accountId}.r2.cloudflarestorage.com`;
   const retentionDays = config.retentionDays ?? DEFAULT_RETENTION_DAYS;
+  const backupDays = config.backupDays ?? DEFAULT_BACKUP_DAYS;
 
   const client = new S3Client({
     // R2 has one region and calls it `auto`; the SDK insists on something.
@@ -147,7 +202,9 @@ export function createR2Storage(config: R2Config): ReceiptStorage {
 
   return {
     enabled: true,
-    describe: `receipts: R2 bucket "${config.bucket}", deleted after ${retentionDays} days`,
+    describe:
+      `receipts: R2 bucket "${config.bucket}", deleted after ${retentionDays} days` +
+      ` (backups kept ${backupDays})`,
 
     async put({ key, body, contentType }) {
       await client.send(
@@ -173,11 +230,16 @@ export function createR2Storage(config: R2Config): ReceiptStorage {
       await client.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: key }));
     },
 
-    async applyRetention(days = retentionDays) {
+    async applyRetention(days = {}) {
       await client.send(
         new PutBucketLifecycleConfigurationCommand({
           Bucket: config.bucket,
-          LifecycleConfiguration: { Rules: [retentionRule(days)] },
+          LifecycleConfiguration: {
+            Rules: retentionRules({
+              receipts: days.receipts ?? retentionDays,
+              backups: days.backups ?? backupDays,
+            }),
+          },
         }),
       );
     },
@@ -207,13 +269,17 @@ export function storageFromEnv(env: NodeJS.ProcessEnv = process.env): ReceiptSto
   if (missing.length === 4) return createNullStorage('no R2 credentials set');
   if (missing.length > 0) return createNullStorage(`missing ${missing.join(', ')}`);
 
-  const retention = Number(env['R2_RETENTION_DAYS'] ?? DEFAULT_RETENTION_DAYS);
+  const positive = (value: string | undefined, fallback: number): number => {
+    const days = Number(value ?? fallback);
+    return Number.isFinite(days) && days > 0 ? days : fallback;
+  };
 
   return createR2Storage({
     accountId,
     bucket,
     accessKeyId,
     secretAccessKey,
-    retentionDays: Number.isFinite(retention) && retention > 0 ? retention : DEFAULT_RETENTION_DAYS,
+    retentionDays: positive(env['R2_RETENTION_DAYS'], DEFAULT_RETENTION_DAYS),
+    backupDays: positive(env['R2_BACKUP_DAYS'], DEFAULT_BACKUP_DAYS),
   });
 }

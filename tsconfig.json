@@ -22,6 +22,7 @@
     "baseUrl": ".",
     "paths": {
       "@kiwi/auth": ["packages/auth/src/index.ts"],
+      "@kiwi/backup": ["packages/backup/src/index.ts"],
       "@kiwi/brand": ["packages/brand/src/index.ts"],
       "@kiwi/brand/scan": ["packages/brand/src/scan.ts"],
       "@kiwi/core": ["packages/core/src/index.ts"],

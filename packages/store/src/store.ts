@@ -224,6 +224,29 @@ export class LedgerStore {
     this.#db.close();
   }
 
+  /**
+   * A consistent copy of the whole database, written to `path`.
+   *
+   * `VACUUM INTO` and not a file copy. Copying a live SQLite file gives a
+   * backup that is sometimes fine and sometimes torn, depending on what was
+   * mid-write — and a backup you cannot tell apart from a broken one is not a
+   * backup. VACUUM INTO runs inside a read transaction, so the copy is the
+   * database as of one instant, and it is written page by page rather than
+   * byte for byte, so it leaves behind whatever free space the live file is
+   * carrying. (On a database this small that can round *up* by a page — the
+   * point of it is the consistency, not the size; gzip does the size.)
+   *
+   * It needs the path as a SQL string literal, so a quote in it would end the
+   * literal. Nothing here builds such a path, which is exactly why a stray one
+   * should stop rather than be escaped into something that still runs.
+   */
+  snapshotTo(path: string): void {
+    if (path.includes("'")) {
+      throw new Error(`Refusing to snapshot to a path containing a quote: ${path}`);
+    }
+    this.#db.exec(`VACUUM INTO '${path}'`);
+  }
+
   // -------------------------------------------------------------------------
   // Setup
   // -------------------------------------------------------------------------

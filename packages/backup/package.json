@@ -1,0 +1,12 @@
+{
+  "name": "@kiwi/backup",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A nightly, consistent copy of the ledger database, gzipped into R2.",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@kiwi/storage": "workspace:*",
+    "@kiwi/store": "workspace:*"
+  }
+}

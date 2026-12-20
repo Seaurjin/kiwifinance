@@ -1,0 +1,86 @@
+# The nightly ledger backup.
+#
+# The ledger is one SQLite file on one Railway volume. There is no replica:
+# lose the volume and the data is gone, and no support ticket brings it back.
+# The plan lists backups among the things that are never cut, and this is them.
+#
+# It runs from GitHub rather than from a timer inside the API for the same
+# reason the Supabase ping does. Railway's Serverless mode judges a service
+# idle by its *outbound* traffic, so a process that woke itself every night
+# would never sleep — and the sleeping is what keeps hosting inside $5 a month.
+#
+# Needs two repository secrets:
+#   KIWI_API_URL      the service's base URL, e.g. https://app-production-x.up.railway.app
+#   KIWI_BACKUP_TOKEN the same value as the Railway variable of that name
+#
+# Until both exist the job passes and says it did nothing, so that turning the
+# backups on is one step — adding the secrets — rather than a step and then a
+# hunt for why the workflow is red.
+
+name: Nightly backup
+
+on:
+  schedule:
+    # 03:41 UTC. Off the hour, because every job scheduled at :00 queues
+    # together, and a backup that runs late is a backup that ran.
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Two backups of the same database at once is wasted work, and the second
+  # would overwrite the first's object anyway.
+  group: nightly-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask the API to take one
+        env:
+          KIWI_API_URL: ${{ secrets.KIWI_API_URL }}
+          KIWI_BACKUP_TOKEN: ${{ secrets.KIWI_BACKUP_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${KIWI_API_URL:-}" ] || [ -z "${KIWI_BACKUP_TOKEN:-}" ]; then
+            echo "No API URL or backup token configured yet — nothing to back up."
+            exit 0
+          fi
+
+          # --max-time, because the service may be asleep: the first request
+          # wakes it, and waking plus a VACUUM of the whole database is slower
+          # than a warm request. Generous rather than tight.
+          body=$(curl -sS --max-time 300 --retry 2 --retry-delay 30 \
+            -o response.json -w '%{http_code}' \
+            -X POST \
+            -H "authorization: Bearer ${KIWI_BACKUP_TOKEN}" \
+            "${KIWI_API_URL%/}/api/admin/backup") || {
+              echo "::error::The request itself failed. The service may be down."
+              exit 1
+            }
+
+          # The response says which object was written and how big it was. It
+          # holds no ledger data, so it is safe in a public log.
+          cat response.json
+          echo
+
+          if [ "${body}" != "200" ]; then
+            echo "::error::The API answered ${body} rather than 200. No backup was taken tonight."
+            exit 1
+          fi
+
+          # A backup of nothing is the failure this is most likely to miss: an
+          # empty or near-empty object would upload happily and restore to an
+          # empty database. 1 KiB is well under any real ledger and well over
+          # a gzipped error page.
+          bytes=$(sed -n 's/.*"bytes":\([0-9]*\).*/\1/p' response.json)
+          if [ -z "${bytes}" ] || [ "${bytes}" -lt 1024 ]; then
+            echo "::error::The backup is ${bytes:-unknown} bytes, which is too small to be real."
+            exit 1
+          fi
+
+          echo "Backed up ${bytes} bytes."

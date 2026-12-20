@@ -7,6 +7,7 @@
  * from @kiwi/metrics through a report spec.
  */
 
+import { timingSafeEqual } from 'node:crypto';
 import cors from '@fastify/cors';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import {
@@ -34,6 +35,7 @@ import {
   type Region,
 } from '@kiwi/model-router';
 import { QuestionEmptyError, TemplatePlanner, type Planner } from '@kiwi/planner';
+import { runBackup } from '@kiwi/backup';
 import { receiptKey, storageFromEnv, type ReceiptStorage } from '@kiwi/storage';
 import { telemetryFromEnv, type Telemetry } from '@kiwi/telemetry';
 import {
@@ -69,6 +71,17 @@ declare module 'fastify' {
  * way to read the list back.
  */
 const PUBLIC_PATHS = new Set(['/health', '/api/waitlist']);
+
+/**
+ * Routes that carry an operator secret rather than a user.
+ *
+ * They are exempt from the user hook and are *not* unauthenticated: each one
+ * checks the shared secret itself, and with no secret configured the route
+ * refuses every caller rather than defaulting to open. They are listed here,
+ * beside the public paths, so that the whole set of things the user hook does
+ * not cover is readable in one place.
+ */
+const OPERATOR_PATHS = new Set(['/api/admin/backup']);
 
 /** Enough to reject a typo; anything stricter rejects real addresses. */
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -167,7 +180,12 @@ export function buildServer(options: ServerOptions): FastifyInstance {
    */
   app.addHook('onRequest', async (request, reply) => {
     const path = request.url.split('?')[0] ?? '';
-    if (request.method === 'OPTIONS' || PUBLIC_PATHS.has(path) || path.startsWith('/api/waitlist/')) {
+    if (
+      request.method === 'OPTIONS' ||
+      PUBLIC_PATHS.has(path) ||
+      OPERATOR_PATHS.has(path) ||
+      path.startsWith('/api/waitlist/')
+    ) {
       return;
     }
     try {
@@ -265,6 +283,40 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     today: options.today(),
     release: process.env['GIT_COMMIT'] ?? 'dev',
   }));
+
+  /**
+   * Take a backup now.
+   *
+   * Scheduled from outside this process, by .github/workflows/backup.yml, and
+   * that is not a preference: Railway's Serverless mode judges the service
+   * idle by its *outbound* traffic, so a timer in here would keep it awake
+   * around the clock and turn a $5 plan into a metered one.
+   *
+   * The secret is compared in constant time. A plain `!==` leaks the length of
+   * the matching prefix through how long it takes to fail, which against a
+   * route anyone on the internet can call is a real way in, however slow.
+   */
+  app.post('/api/admin/backup', async (request, reply) => {
+    const expected = process.env['KIWI_BACKUP_TOKEN'] ?? '';
+    if (expected === '') {
+      // Closed rather than open when unconfigured: a deployment that forgot
+      // the secret must not expose a route that reads the whole database.
+      return reply
+        .status(503)
+        .send({ error: 'backup_not_configured', message: 'No KIWI_BACKUP_TOKEN is set.' });
+    }
+
+    const offered = bearerToken(request.headers.authorization);
+    const a = Buffer.from(offered);
+    const b = Buffer.from(expected);
+    const matches = a.length === b.length && timingSafeEqual(a, b);
+    if (!matches) {
+      return reply.status(401).send({ error: 'auth_invalid', message: 'Not the backup token.' });
+    }
+
+    const result = await runBackup({ store, storage, today: options.today() });
+    return reply.status(result.ok ? 200 : 503).send(result);
+  });
 
   /**
    * A new account's first ledger.

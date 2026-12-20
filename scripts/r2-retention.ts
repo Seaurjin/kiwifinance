@@ -7,12 +7,22 @@
  * responsibility from then on, including for objects written by a version of
  * this code that no longer exists.
  *
- * Run it once after creating the bucket, and again if the retention period
- * ever changes. It is idempotent: the rule has a fixed id and replaces
- * itself.
+ * It applies the backup window at the same time, and that is not tidiness:
+ * PutBucketLifecycleConfiguration replaces the bucket's configuration rather
+ * than adding to it, so sending one rule deletes the other. Sending one would
+ * leave either receipts or backups with no expiry at all, and R2 would report
+ * success.
+ *
+ * Run it once after creating the bucket, and again if either period changes.
+ * It is idempotent: each rule has a fixed id and replaces itself.
  */
 
-import { DEFAULT_RETENTION_DAYS, retentionRule, storageFromEnv } from '@kiwi/storage';
+import {
+  DEFAULT_BACKUP_DAYS,
+  DEFAULT_RETENTION_DAYS,
+  retentionRules,
+  storageFromEnv,
+} from '@kiwi/storage';
 
 const storage = storageFromEnv();
 
@@ -22,8 +32,11 @@ if (!storage.enabled) {
   process.exit(1);
 }
 
-const days = Number(process.env['R2_RETENTION_DAYS'] ?? DEFAULT_RETENTION_DAYS);
+const days = {
+  receipts: Number(process.env['R2_RETENTION_DAYS'] ?? DEFAULT_RETENTION_DAYS),
+  backups: Number(process.env['R2_BACKUP_DAYS'] ?? DEFAULT_BACKUP_DAYS),
+};
 
-console.log(`Applying to the bucket:\n${JSON.stringify(retentionRule(days), null, 2)}\n`);
+console.log(`Applying to the bucket:\n${JSON.stringify(retentionRules(days), null, 2)}\n`);
 await storage.applyRetention(days);
 console.log(`Done. ${storage.describe}`);

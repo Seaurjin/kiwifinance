@@ -32,6 +32,9 @@ importers:
       '@kiwi/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@kiwi/backup':
+        specifier: workspace:*
+        version: link:../../packages/backup
       '@kiwi/brand':
         specifier: workspace:*
         version: link:../../packages/brand
@@ -206,6 +209,15 @@ importers:
       jose:
         specifier: ^5.9.6
         version: 5.10.0
+
+  packages/backup:
+    dependencies:
+      '@kiwi/storage':
+        specifier: workspace:*
+        version: link:../storage
+      '@kiwi/store':
+        specifier: workspace:*
+        version: link:../store
 
   packages/brand: {}
 
