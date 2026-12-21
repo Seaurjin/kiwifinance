@@ -49,6 +49,14 @@ import {
   type Entitlement,
 } from '@kiwi/pricing';
 import { runBackup } from '@kiwi/backup';
+import { BRAND } from '@kiwi/brand';
+import {
+  accountDeleted,
+  senderFromEnv,
+  waitlistConfirmation,
+  type EmailMessage,
+  type EmailSender,
+} from '@kiwi/email';
 import { receiptKey, storageFromEnv, type ReceiptStorage } from '@kiwi/storage';
 import { telemetryFromEnv, type Telemetry } from '@kiwi/telemetry';
 import {
@@ -156,6 +164,19 @@ export interface ServerOptions {
    * of them. Asking during sign-up is the real answer (D-8 on the board).
    */
   readonly defaultCurrency?: string;
+  /**
+   * How mail leaves the building. Defaults to whatever the environment
+   * configures, which is nothing at all until EMAIL_API_KEY and EMAIL_FROM
+   * are both set — so the repository's default is a sender that delivers
+   * nothing and says so, rather than one that pretends.
+   */
+  readonly email?: EmailSender;
+  /**
+   * Where the landing site lives. Only used to build links inside messages,
+   * which is why it is here rather than read at the point of use: a link in
+   * somebody's inbox outlives the deploy that sent it.
+   */
+  readonly siteUrl?: string;
 }
 
 interface LedgerParams {
@@ -179,6 +200,36 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   const storage: ReceiptStorage = options.storage ?? storageFromEnv();
   const budget: BudgetGuard =
     options.budget ?? createBudgetGuard({ usage: store, limits: limitsFromEnv() });
+  const mail: EmailSender = options.email ?? senderFromEnv();
+  const siteUrl = options.siteUrl ?? process.env['KIWI_SITE_URL'] ?? `https://${BRAND.domain}`;
+
+  /**
+   * Send, and never let sending matter.
+   *
+   * Not awaited: somebody who submitted a form has done the thing they came
+   * to do whether or not a provider in another country accepted a message a
+   * second later, and a mail outage that becomes a sign-up outage is the
+   * worse failure by a distance.
+   *
+   * The `.catch` is the part that earns its place. `httpSender` does not
+   * throw, but `EmailSender` does not promise that, and an unhandled
+   * rejection ends the process on Node by default — so an adapter somebody
+   * writes next year could take the API down from a route that does not care
+   * whether it worked. A test with a throwing sender is what found this.
+   *
+   * What is recorded is whether it went, and nothing else: an address in a
+   * log is the one thing this layer must not add.
+   */
+  const sendMail = (message: EmailMessage, kind: string): void => {
+    void mail
+      .send(message)
+      .then((result) => {
+        if (!result.sent) void telemetry.capture('email_not_sent', { kind });
+      })
+      .catch(() => {
+        void telemetry.capture('email_not_sent', { kind });
+      });
+  };
 
   /**
    * Validated here rather than trusted at the point of use. `createLedger`
@@ -802,6 +853,13 @@ export function buildServer(options: ServerOptions): FastifyInstance {
 
     const gone = store.deleteEverythingOwnedBy(user.id);
 
+    // Sent after the rows are gone, to an address this service does not hold:
+    // it comes from the identity provider's token, which is why a deletion
+    // can be acknowledged without keeping an email on file to acknowledge it
+    // to. Apple's private relay and local development tokens both carry no
+    // address, and then there is nobody to tell.
+    if (user.email !== null) sendMail(accountDeleted({ to: user.email }), 'account-deleted');
+
     // No counts and no identifiers: a deletion event that records how much
     // was deleted is a record of the person who asked to have none.
     void telemetry.capture('account_deleted', {}, user.id);
@@ -944,6 +1002,17 @@ export function buildServer(options: ServerOptions): FastifyInstance {
         position: store.waitlistPosition(entry.id),
       });
 
+      // Idempotent per person via the key on the message, so a second
+      // submission of the same address does not send a second copy. See
+      // `sendMail` for why this is not awaited.
+      sendMail(
+        waitlistConfirmation({ siteUrl }, {
+          to: entry.email,
+          referralCode: entry.referralCode,
+        }),
+        'waitlist-confirmation',
+      );
+
       return reply.status(201).send({
         code: entry.referralCode,
         position: store.waitlistPosition(entry.id),
@@ -964,6 +1033,28 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       referrals: store.countReferrals(entry.referralCode),
       total: store.waitlistSize(),
     };
+  });
+
+  /**
+   * Leave the list, from the link at the foot of every message.
+   *
+   * POST rather than GET, because a mail client that prefetches links would
+   * otherwise unsubscribe people who never clicked. The page behind the link
+   * is what posts here.
+   *
+   * It answers 200 for a code it has never seen. A 404 would turn this into
+   * an oracle: anyone holding a list of codes could learn which are real, and
+   * a code is in the clear in an inbox. The person's experience is identical
+   * either way — they are not on the list when they are done.
+   */
+  app.post<{ Params: { code: string } }>('/api/waitlist/:code/unsubscribe', async (request) => {
+    const removed = store.leaveWaitlist(request.params.code.toUpperCase());
+
+    // No code and no address in the event: that this happened is the product
+    // fact worth having, and who it happened to is not.
+    void telemetry.capture('waitlist_left', { known: removed });
+
+    return { ok: true };
   });
 
   // -------------------------------------------------------------------------

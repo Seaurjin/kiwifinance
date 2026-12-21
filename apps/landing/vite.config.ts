@@ -61,6 +61,18 @@ function discovery(): Plugin {
         });
       }
 
+      // Not in `PAGES`, so not in the sitemap and not in the footer: nobody
+      // should arrive at an unsubscribe page from a search result.
+      const { unsubscribeHtml } = await import('./src/unsubscribe.ts');
+      this.emitFile({
+        type: 'asset',
+        fileName: 'unsubscribe/index.html',
+        source: unsubscribeHtml({
+          apiUrl: process.env['VITE_API_URL'] ?? '',
+          stylesheets: options.stylesheets,
+        }),
+      });
+
       this.emitFile({ type: 'asset', fileName: 'robots.txt', source: robotsTxt() });
       this.emitFile({
         type: 'asset',

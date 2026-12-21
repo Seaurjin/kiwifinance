@@ -289,3 +289,15 @@ footer {
   font-size: 0.85rem;
   opacity: 0.75;
 }
+
+/* ---------- the unsubscribe page ---------- */
+
+/*
+ * A page of its own, with no hero above it, so it supplies the top space the
+ * hero would otherwise give. Narrower than the site: it is four sentences and
+ * a button, and full measure makes that look like an oversight.
+ */
+#root.narrow {
+  max-width: 34em;
+  padding-top: 72px;
+}

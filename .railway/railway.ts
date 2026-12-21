@@ -91,7 +91,23 @@ export default defineRailway(() => {
       // The secret POST /api/admin/backup requires; the nightly GitHub Actions
       // job carries the same value. Unset, that route is shut rather than open.
       KIWI_BACKUP_TOKEN: preserve(),
-    REVENUECAT_WEBHOOK_SECRET: preserve(),
+
+      // RevenueCat's webhook secret. Unset, that route refuses every caller
+      // rather than defaulting to open.
+      REVENUECAT_WEBHOOK_SECRET: preserve(),
+
+      // Transactional mail. Both of these together turn sending on; either
+      // alone is refused rather than guessed at, because the failure mode of
+      // guessing is mail that is accepted and never arrives. Unset, the API
+      // sends nothing and says so, which is the state the repository ships in.
+      EMAIL_API_KEY: preserve(),
+      EMAIL_FROM: preserve(),
+      // Only for a provider that is not Resend; the default endpoint is theirs.
+      EMAIL_ENDPOINT: preserve(),
+      // Where links inside those messages point. A link in somebody's inbox
+      // outlives the deploy that sent it, so this is configuration and not a
+      // value read at the point of use.
+      KIWI_SITE_URL: preserve(),
 
       // The ceiling that makes a runaway model bill impossible. See
       // @kiwi/model-router's budget guard: past it, extraction falls back to

@@ -1215,6 +1215,29 @@ export class LedgerStore {
   }
 
   /**
+   * Leave the waitlist, from the link in the footer of every message.
+   *
+   * The row goes, rather than gaining an `unsubscribed` flag. Somebody who
+   * asks to be taken off a list they never had an account for is asking to be
+   * forgotten, and a flag means their address is still here. A tombstone
+   * would stop them being re-added silently, but nothing adds them except
+   * their own form submission, so there is nothing to stop.
+   *
+   * Addressed by referral code, not by email: the code is already in the link
+   * and in their inbox, so leaving needs no password, and the route it backs
+   * cannot be used to check whether an address is on the list.
+   *
+   * Returns false for a code that is not there, which the route reports as
+   * success anyway — see the route for why.
+   */
+  leaveWaitlist(code: string): boolean {
+    const result = this.#db.prepare(`DELETE FROM waitlist WHERE referral_code = ?`).run(code) as {
+      changes?: number | bigint;
+    };
+    return Number(result.changes ?? 0) > 0;
+  }
+
+  /**
    * 1-based, by join time. What everybody asks first.
    *
    * Insertion order breaks ties, because two people can join in the same

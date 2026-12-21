@@ -1,0 +1,13 @@
+{
+  "name": "@kiwi/email",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The messages the product sends, and the provider-agnostic sender behind them",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@kiwi/brand": "workspace:*"
+  }
+}

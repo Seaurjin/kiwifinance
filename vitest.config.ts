@@ -13,6 +13,7 @@ export default defineConfig({
       '@kiwi/brand/scan': fileURLToPath(new URL('./packages/brand/src/scan.ts', import.meta.url)),
       '@kiwi/brand': pkg('brand'),
       '@kiwi/core': pkg('core'),
+      '@kiwi/email': pkg('email'),
       '@kiwi/eval': pkg('eval'),
       '@kiwi/ledger': pkg('ledger'),
       '@kiwi/mcp/route': fileURLToPath(new URL('./apps/mcp/src/route.ts', import.meta.url)),
