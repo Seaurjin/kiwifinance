@@ -295,3 +295,17 @@ CREATE TABLE IF NOT EXISTS subscription (
   grace         INTEGER NOT NULL DEFAULT 0,
   updated_at    TEXT NOT NULL
 );
+
+-- One answer to one question, asked once at onboarding.
+--
+-- Deliberately not a profile table. "How did you find us" is the only thing
+-- worth asking a new user before they have used anything, the answer is only
+-- ever read back as a count, and a table that can hold exactly that cannot
+-- grow into a place where a birthday and a job title end up.
+CREATE TABLE IF NOT EXISTS onboarding_answer (
+  user_id  TEXT NOT NULL,
+  question TEXT NOT NULL,
+  answer   TEXT NOT NULL,
+  at       TEXT NOT NULL,
+  PRIMARY KEY (user_id, question)
+);

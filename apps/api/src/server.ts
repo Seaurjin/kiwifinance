@@ -61,7 +61,12 @@ import {
   standardReport,
   validateSpec,
 } from '@kiwi/report-spec';
-import { DuplicateCaptureError, LedgerStore, type NewTransaction } from '@kiwi/store';
+import {
+  DuplicateCaptureError,
+  LedgerNotEmptyError,
+  LedgerStore,
+  type NewTransaction,
+} from '@kiwi/store';
 
 /**
  * The caller, attached by the authentication hook.
@@ -383,9 +388,22 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     const owner = userOf(request).id;
     const ledgers = store.listLedgers(owner);
     if (ledgers.length > 0) return { ledgers };
-    return {
-      ledgers: [store.createLedger({ name: 'My ledger', baseCurrency, ownerId: owner })],
-    };
+
+    const ledger = store.createLedger({ name: 'My ledger', baseCurrency, ownerId: owner });
+
+    // And an account to record into. A ledger with categories and no account
+    // looks complete and is not: every transaction needs one, so the capture
+    // bar has nothing to post to and a new user's first act — recording
+    // something — is the one thing they cannot do.
+    store.createAccount({
+      ledgerId: ledger.id,
+      name: 'Everyday',
+      type: 'cash',
+      currency: ledger.baseCurrency,
+      openingBalanceMinor: 0,
+    });
+
+    return { ledgers: [ledger] };
   });
 
   app.get<{ Params: LedgerParams }>('/api/ledgers/:ledgerId', async (request) => {
@@ -651,6 +669,10 @@ export function buildServer(options: ServerOptions): FastifyInstance {
 
     return {
       plan: entitlement.plan,
+      // Whether the one onboarding question has been answered. Reported by the
+      // server so the app does not keep a flag of its own, which would ask
+      // again on a new device and never ask again after a reinstall.
+      onboarded: store.hasOnboardingAnswer(user.id, 'heard_from'),
       onTrial: entitlement.onTrial,
       trialDaysLeft: entitlement.trialDaysLeft,
       lapsed: entitlement.lapsed,
@@ -681,6 +703,117 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     const result = store.startTrialOnce(user.id, trialEndingAt(new Date().toISOString()));
     if (result.started) void telemetry.capture('trial_started', {}, user.id);
     return { ...result, entitlement: entitlementFor(user.id) };
+  });
+
+  /**
+   * Onboarding: the two things worth asking before anybody has used anything.
+   *
+   * The base currency, because a server-wide default cannot be right for the
+   * US, the UK, Canada and Australia at once, and getting it wrong means
+   * every figure the new user sees is labelled in a currency they do not
+   * think in. And where they heard about the product, because it is the only
+   * question whose answer changes what gets built next and it cannot be
+   * recovered later — nobody remembers in March.
+   *
+   * Both are optional. Somebody who skips the question gets a working ledger.
+   */
+  app.post<{ Body: { baseCurrency?: string; heardFrom?: string } }>(
+    '/api/account/onboarding',
+    async (request, reply) => {
+      const user = userOf(request);
+      const answers: { baseCurrency?: string; heardFrom?: string } = {};
+
+      const offered = request.body?.baseCurrency;
+      if (offered !== undefined) {
+        const currency = String(offered).toUpperCase();
+        if (!isCurrencyCode(currency)) {
+          return reply.status(400).send({
+            error: 'invalid_currency',
+            message: `${offered} is not a three-letter currency code.`,
+          });
+        }
+
+        const first = store.listLedgers(user.id)[0];
+        if (first === undefined) {
+          return reply.status(404).send({
+            error: 'no_ledger',
+            message: 'There is no ledger to set a currency on yet.',
+          });
+        }
+
+        try {
+          store.setLedgerBaseCurrency(first.id, currency);
+          answers.baseCurrency = currency;
+        } catch (cause) {
+          if (cause instanceof LedgerNotEmptyError) {
+            // 409 rather than 400: the request was well formed and would have
+            // been fine yesterday. The app can offer a new ledger, which is
+            // the only honest way to change this after the fact.
+            return reply.status(409).send({
+              error: 'ledger_not_empty',
+              message: cause.message,
+              transactions: cause.transactions,
+            });
+          }
+          throw cause;
+        }
+      }
+
+      // Free text, from a signed-in user, read back only as a count. Clamped
+      // rather than truncated for the same reason as the waitlist's source: a
+      // trimmed answer passes every check and means nothing.
+      const heard = request.body?.heardFrom;
+      if (typeof heard === 'string' && heard.trim() !== '' && heard.length <= 120) {
+        store.recordOnboardingAnswer(user.id, 'heard_from', heard.trim());
+        answers.heardFrom = heard.trim();
+      }
+
+      return { ok: true, ...answers };
+    },
+  );
+
+  /**
+   * Deleting the account, for real (FR-ACC-03).
+   *
+   * App Review requires this to exist in the app for anything that can create
+   * an account, and it has to delete rather than deactivate. So it is a hard
+   * delete of every row belonging to the user — not the soft delete a single
+   * transaction gets, because a `deleted_at` column is not what somebody
+   * asking to be forgotten is asking for.
+   *
+   * It requires the word in the body. A DELETE that fires on a mistyped URL
+   * and takes a year of somebody's records with it is not recoverable, and a
+   * confirmation the client could skip is not a confirmation.
+   *
+   * What it cannot do is delete the Supabase identity, which lives in a
+   * system this service has no admin credential for. The response says so
+   * rather than implying everything is gone: the sign-in still exists, with
+   * nothing behind it.
+   */
+  app.delete<{ Body: { confirm?: string } }>('/api/account', async (request, reply) => {
+    const user = userOf(request);
+
+    if (request.body?.confirm !== 'delete my account') {
+      return reply.status(400).send({
+        error: 'confirmation_required',
+        message: 'Send {"confirm": "delete my account"} to go ahead. This cannot be undone.',
+      });
+    }
+
+    const gone = store.deleteEverythingOwnedBy(user.id);
+
+    // No counts and no identifiers: a deletion event that records how much
+    // was deleted is a record of the person who asked to have none.
+    void telemetry.capture('account_deleted', {}, user.id);
+
+    return {
+      ok: true,
+      deleted: gone,
+      signInRemains: true,
+      message:
+        'Everything in your ledger is gone and cannot be recovered. Your sign-in itself is ' +
+        'held by the identity provider; remove it there to finish.',
+    };
   });
 
   /**

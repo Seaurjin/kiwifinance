@@ -45,8 +45,11 @@ const tables = [...sql.matchAll(/create table if not exists (\w+)/g)].map((match
  * row — so a policy letting someone select their own subscription would widen
  * the surface without serving any caller that exists. A client that could
  * write here could grant itself Pro.
+ *
+ * `onboarding_answer` is the fourth, for the same shape of reason: one answer
+ * to one question, written through the API and read back only as a count.
  */
-const DENY_ALL = new Set(['waitlist', 'ai_usage', 'subscription']);
+const DENY_ALL = new Set(['waitlist', 'ai_usage', 'subscription', 'onboarding_answer']);
 
 describe('the Postgres schema', () => {
   it('declares the tables the local schema has', () => {
@@ -67,6 +70,7 @@ describe('the Postgres schema', () => {
         'waitlist',
         'ai_usage',
         'subscription',
+        'onboarding_answer',
       ]),
     );
   });

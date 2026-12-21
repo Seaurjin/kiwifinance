@@ -201,6 +201,26 @@ export class DuplicateCaptureError extends Error {
   }
 }
 
+/**
+ * Raised when a ledger's base currency is changed too late to be safe.
+ *
+ * A separate type rather than a message, so the API can answer 409 and the
+ * app can offer the only honest alternative — a new ledger — instead of
+ * showing a failure the user cannot act on.
+ */
+export class LedgerNotEmptyError extends Error {
+  constructor(
+    readonly ledgerId: string,
+    readonly transactions: number,
+  ) {
+    super(
+      `This ledger already has ${transactions} transaction${transactions === 1 ? '' : 's'}. ` +
+        'Changing its base currency now would restate every figure in it without saying so.',
+    );
+    this.name = 'LedgerNotEmptyError';
+  }
+}
+
 export class LedgerStore {
   readonly #db: SqliteDatabase;
   #now: () => string = () => new Date().toISOString();
@@ -999,6 +1019,84 @@ export class LedgerStore {
   }
 
   /**
+   * Changes a ledger's base currency, while that is still a safe thing to do.
+   *
+   * Every transaction stores the rate it was converted at and the resulting
+   * figure in the base currency, frozen at capture (P-2). Changing the base
+   * currency afterwards would leave those figures denominated in the old one
+   * while every report labelled them with the new — a ledger that silently
+   * misstates its own totals and gives no sign of it.
+   *
+   * So it is allowed only while there is nothing to restate. That is exactly
+   * the window onboarding happens in, and after it the honest answer is a new
+   * ledger, which is a conversation rather than a silent rewrite.
+   */
+  setLedgerBaseCurrency(ledgerId: string, currency: string): Ledger {
+    const ledger = this.getLedger(ledgerId);
+    if (ledger === null) throw new Error(`No such ledger: ${ledgerId}`);
+
+    const row = this.#db
+      .prepare(`SELECT COUNT(*) AS n FROM txn WHERE ledger_id = ?`)
+      .get(ledgerId) as Row | undefined;
+    const transactions = Number(row?.['n'] ?? 0);
+    if (transactions > 0) {
+      throw new LedgerNotEmptyError(ledgerId, transactions);
+    }
+
+    this.#db
+      .prepare(`UPDATE ledger SET base_currency = ? WHERE id = ?`)
+      .run(currency, ledgerId);
+
+    // The accounts were opened in the old currency and nothing has been
+    // recorded in them, so they follow rather than being left behind
+    // denominated in a currency the ledger no longer reports in.
+    this.#db
+      .prepare(`UPDATE account SET currency = ? WHERE ledger_id = ?`)
+      .run(currency, ledgerId);
+
+    return { ...ledger, baseCurrency: currency };
+  }
+
+  /**
+   * Records an onboarding answer, once per question.
+   *
+   * Replacing rather than appending: somebody who backs out and answers again
+   * has changed their mind, not answered twice, and a count that double-counts
+   * them is a count that cannot be used to decide where to spend.
+   */
+  recordOnboardingAnswer(userId: string, question: string, answer: string): void {
+    this.#db
+      .prepare(
+        `INSERT INTO onboarding_answer (user_id, question, answer, at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(user_id, question) DO UPDATE SET
+           answer = excluded.answer,
+           at = excluded.at`,
+      )
+      .run(userId, question, answer, this.#now());
+  }
+
+  /** Whether this user has answered a given question. */
+  hasOnboardingAnswer(userId: string, question: string): boolean {
+    const row = this.#db
+      .prepare(`SELECT 1 AS hit FROM onboarding_answer WHERE user_id = ? AND question = ?`)
+      .get(userId, question) as Row | undefined;
+    return row !== undefined;
+  }
+
+  /** What people said, as a count. The only way this table is read. */
+  onboardingAnswers(question: string): { answer: string; count: number }[] {
+    return (
+      this.#db
+        .prepare(
+          `SELECT answer, COUNT(*) AS n FROM onboarding_answer
+           WHERE question = ? GROUP BY answer ORDER BY n DESC`,
+        )
+        .all(question) as Row[]
+    ).map((row) => ({ answer: String(row['answer']), count: Number(row['n']) }));
+  }
+
+  /**
    * Forgets everything belonging to one user (FR-ACC-03).
    *
    * Hard deletes, not the soft delete a transaction gets: a user asking to be
@@ -1055,6 +1153,7 @@ export class LedgerStore {
     // books: what they were billed for, and what they cost.
     this.#db.prepare(`DELETE FROM subscription WHERE user_id = ?`).run(userId);
     this.#db.prepare(`DELETE FROM ai_usage WHERE user_id = ?`).run(userId);
+    this.#db.prepare(`DELETE FROM onboarding_answer WHERE user_id = ?`).run(userId);
 
     return { ledgers: ledgerIds.length, transactions, savedReports };
   }

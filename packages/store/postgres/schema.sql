@@ -417,3 +417,17 @@ create table if not exists subscription (
 
 alter table subscription enable row level security;
 alter table subscription force row level security;
+
+-- One answer to one question, asked once at onboarding; see the SQLite schema.
+-- Deny-all like the waitlist: it is read back as a count by the operator, and
+-- there is no client that needs to select from it.
+create table if not exists onboarding_answer (
+  user_id  uuid not null references auth.users(id) on delete cascade,
+  question text not null,
+  answer   text not null,
+  at       timestamptz not null default now(),
+  primary key (user_id, question)
+);
+
+alter table onboarding_answer enable row level security;
+alter table onboarding_answer force row level security;

@@ -31,6 +31,8 @@ import {
 import { BarSeries, KpiRow, type DrillTarget } from './src/components/Facts.tsx';
 import { hasNativeShell, syncNativeShell } from './src/native/shell.ts';
 import { CaptureBar, TraceSheet, TransactionRows } from './src/components/Ledger.tsx';
+import { DeleteAccount } from './src/components/DeleteAccount.tsx';
+import { Onboarding } from './src/components/Onboarding.tsx';
 import { Paywall } from './src/components/Paywall.tsx';
 import { Reminders } from './src/components/Reminders.tsx';
 import { SignIn } from './src/components/SignIn.tsx';
@@ -188,6 +190,21 @@ export default function App() {
 
   if (!signedIn && authApi !== null && sessionStore !== null) {
     return <SignIn api={authApi} store={sessionStore} onSignedIn={() => setSignedIn(true)} />;
+  }
+
+  // Asked once, before anything is recorded — which is also the only window in
+  // which the base currency can still be changed safely.
+  if (account !== null && !account.onboarded && recent.length === 0 && ledger !== null) {
+    return (
+      <SafeAreaView style={[styles.fill, { backgroundColor: theme.paper }]}>
+        <StatusBar style="auto" />
+        <Onboarding
+          client={client}
+          currentCurrency={ledger.baseCurrency}
+          onDone={() => void run(reportId)}
+        />
+      </SafeAreaView>
+    );
   }
 
   if (loading) {

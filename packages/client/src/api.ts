@@ -107,6 +107,8 @@ export interface KiwiClientOptions {
  */
 export interface AccountStatus {
   readonly plan: PlanId;
+  /** False until the one onboarding question has been answered. */
+  readonly onboarded: boolean;
   readonly onTrial: boolean;
   readonly trialDaysLeft: number;
   readonly lapsed: boolean;
@@ -177,6 +179,39 @@ export class KiwiClient {
    */
   account(): Promise<AccountStatus> {
     return this.#request('/api/account');
+  }
+
+  /**
+   * The two onboarding answers. Both optional; skipping leaves a working
+   * ledger.
+   */
+  onboarding(input: {
+    baseCurrency?: string;
+    heardFrom?: string;
+  }): Promise<{ ok: boolean; baseCurrency?: string; heardFrom?: string }> {
+    return this.#request('/api/account/onboarding', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  /**
+   * Deletes the account and everything in it. Not recoverable.
+   *
+   * The confirmation phrase is sent from here rather than taken as an
+   * argument, so there is one spelling of it and a caller cannot accidentally
+   * satisfy it with a truthy value.
+   */
+  deleteAccount(): Promise<{
+    ok: boolean;
+    deleted: { ledgers: number; transactions: number; savedReports: number };
+    signInRemains: boolean;
+    message: string;
+  }> {
+    return this.#request('/api/account', {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm: 'delete my account' }),
+    });
   }
 
   /** Starts the trial. Idempotent: the same trial comes back if one exists. */
