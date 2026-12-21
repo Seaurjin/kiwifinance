@@ -34,6 +34,7 @@
       "@kiwi/model-router": ["packages/model-router/src/index.ts"],
       "@kiwi/report-spec": ["packages/report-spec/src/index.ts"],
       "@kiwi/planner": ["packages/planner/src/index.ts"],
+      "@kiwi/pricing/stripe-verify": ["packages/pricing/src/stripe-verify.ts"],
       "@kiwi/pricing": ["packages/pricing/src/index.ts"],
       "@kiwi/storage": ["packages/storage/src/index.ts"],
       "@kiwi/store": ["packages/store/src/index.ts"],

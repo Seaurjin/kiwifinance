@@ -1154,8 +1154,106 @@ export class LedgerStore {
     this.#db.prepare(`DELETE FROM subscription WHERE user_id = ?`).run(userId);
     this.#db.prepare(`DELETE FROM ai_usage WHERE user_id = ?`).run(userId);
     this.#db.prepare(`DELETE FROM onboarding_answer WHERE user_id = ?`).run(userId);
+    this.#db.prepare(`DELETE FROM billing_customer WHERE user_id = ?`).run(userId);
+    this.#db.prepare(`DELETE FROM referral WHERE user_id = ?`).run(userId);
+    // Their own claim goes. Claims made *on* their code stay: they record
+    // that somebody else earned a reward, which is not this person's row to
+    // take with them, and the code is inert once the referral row is gone.
+    this.#db.prepare(`DELETE FROM referral_claim WHERE user_id = ?`).run(userId);
 
     return { ledgers: ledgerIds.length, transactions, savedReports };
+  }
+
+  // -------------------------------------------------------------------------
+  // Billing customers, and referrals
+  // -------------------------------------------------------------------------
+
+  /**
+   * Remembers that this processor's customer is this account.
+   *
+   * Written when a checkout completes, because that is the one event carrying
+   * both ids. Every later subscription event for that customer resolves
+   * through this row — there is no other way to join them without calling the
+   * processor's API, which would mean holding a key that can move money.
+   *
+   * Replaces in place. A customer id is stable, and a person who buys twice
+   * has not become two people.
+   */
+  linkBillingCustomer(provider: string, customerId: string, userId: string): void {
+    this.#db
+      .prepare(
+        `INSERT INTO billing_customer (provider, customer_id, user_id, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(provider, customer_id)
+         DO UPDATE SET user_id = excluded.user_id`,
+      )
+      .run(provider, customerId, userId, this.#now());
+  }
+
+  userForBillingCustomer(provider: string, customerId: string): string | null {
+    const row = this.#db
+      .prepare(`SELECT user_id FROM billing_customer WHERE provider = ? AND customer_id = ?`)
+      .get(provider, customerId) as Row | undefined;
+    return row === undefined ? null : str(row['user_id']);
+  }
+
+  /**
+   * This user's code, created on first ask.
+   *
+   * Most accounts never share one, so a row at sign-up would be a row for
+   * nothing. Asking twice returns the same code: it goes in a link somebody
+   * may already have sent.
+   */
+  referralCodeFor(userId: string): string {
+    const existing = this.#db
+      .prepare(`SELECT code FROM referral WHERE user_id = ?`)
+      .get(userId) as Row | undefined;
+    if (existing !== undefined) return str(existing['code']);
+
+    const code = this.#unusedReferralCode();
+    this.#db
+      .prepare(`INSERT INTO referral (user_id, code, created_at) VALUES (?, ?, ?)`)
+      .run(userId, code, this.#now());
+    return code;
+  }
+
+  userForReferralCode(code: string): string | null {
+    const row = this.#db.prepare(`SELECT user_id FROM referral WHERE code = ?`).get(code) as
+      | Row
+      | undefined;
+    return row === undefined ? null : str(row['user_id']);
+  }
+
+  /** How many accounts came in on this code. */
+  countReferralClaims(code: string): number {
+    const row = this.#db
+      .prepare(`SELECT COUNT(*) AS n FROM referral_claim WHERE code = ?`)
+      .get(code) as Row | undefined;
+    return Number(row?.['n'] ?? 0);
+  }
+
+  referralClaimedBy(userId: string): string | null {
+    const row = this.#db.prepare(`SELECT code FROM referral_claim WHERE user_id = ?`).get(userId) as
+      | Row
+      | undefined;
+    return row === undefined ? null : str(row['code']);
+  }
+
+  /**
+   * Records a claim, once per account, ever.
+   *
+   * Returns false when this account has already claimed one. The primary key
+   * would refuse the second row anyway; this reports it instead of throwing,
+   * because a person tapping a link twice is not an error condition.
+   */
+  recordReferralClaim(userId: string, code: string): boolean {
+    const result = this.#db
+      .prepare(
+        `INSERT INTO referral_claim (user_id, code, at) VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO NOTHING`,
+      )
+      .run(userId, code, this.#now()) as { changes?: number | bigint };
+    return Number(result.changes ?? 0) > 0;
   }
 
   // -------------------------------------------------------------------------
@@ -1279,7 +1377,11 @@ export class LedgerStore {
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const bytes = randomBytes(8);
       const code = [...bytes].map((byte) => alphabet[byte % alphabet.length]).join('');
-      if (this.getWaitlistByCode(code) === null) return code;
+      // Both tables, one pool: a code somebody types must never be able to
+      // mean two different things depending on which route reads it.
+      if (this.getWaitlistByCode(code) === null && this.userForReferralCode(code) === null) {
+        return code;
+      }
     }
     throw new Error('Could not find an unused referral code.');
   }

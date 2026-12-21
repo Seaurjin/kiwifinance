@@ -309,3 +309,53 @@ CREATE TABLE IF NOT EXISTS onboarding_answer (
   at       TEXT NOT NULL,
   PRIMARY KEY (user_id, question)
 );
+
+-- Which Stripe customer is which account.
+--
+-- A Payment Link purchase arrives as two webhooks that cannot be joined
+-- without this row: the checkout carries the account id and no price, and the
+-- subscription carries the price and no account id. Both carry the customer,
+-- so the first event records the link and the second resolves through it.
+--
+-- `provider` is here because there will be a second one. Apple's purchases
+-- come through RevenueCat and need no row — RevenueCat is told the account id
+-- and sends it back — but a processor that does not do that would land here
+-- beside Stripe rather than in a second table.
+CREATE TABLE IF NOT EXISTS billing_customer (
+  provider    TEXT NOT NULL,
+  customer_id TEXT NOT NULL,
+  user_id     TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  PRIMARY KEY (provider, customer_id)
+);
+
+CREATE INDEX IF NOT EXISTS billing_customer_by_user ON billing_customer(user_id);
+
+-- A user's own referral code.
+--
+-- The same shape as the waitlist's, and the codes are drawn from one pool so
+-- that a code someone types can never mean two different things. Created on
+-- first read rather than at sign-up: most accounts never share one, and a row
+-- per account for a feature most of them ignore is a row for nothing.
+CREATE TABLE IF NOT EXISTS referral (
+  user_id    TEXT PRIMARY KEY,
+  code       TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS referral_code_unique ON referral(code);
+
+-- Who came in on whose code.
+--
+-- One row per account, ever: the primary key is the claimant, which is what
+-- makes "claim once" a property of the schema rather than of a check somebody
+-- can forget. The code is stored rather than the referrer's id so that a
+-- deleted referrer leaves a claim that is inert instead of one that points at
+-- nobody.
+CREATE TABLE IF NOT EXISTS referral_claim (
+  user_id TEXT PRIMARY KEY,
+  code    TEXT NOT NULL,
+  at      TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS referral_claim_by_code ON referral_claim(code);

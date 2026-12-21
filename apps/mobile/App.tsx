@@ -32,6 +32,7 @@ import { BarSeries, KpiRow, type DrillTarget } from './src/components/Facts.tsx'
 import { hasNativeShell, syncNativeShell } from './src/native/shell.ts';
 import { CaptureBar, TraceSheet, TransactionRows } from './src/components/Ledger.tsx';
 import { DeleteAccount } from './src/components/DeleteAccount.tsx';
+import { Referral } from './src/components/Referral.tsx';
 import { Onboarding } from './src/components/Onboarding.tsx';
 import { Paywall } from './src/components/Paywall.tsx';
 import { Reminders } from './src/components/Reminders.tsx';
@@ -385,6 +386,30 @@ export default function App() {
                 transactions={recent}
                 categories={categoryNames}
                 onOpen={setOpenTxn}
+              />
+            </Section>
+
+            {account !== null && (
+              <Referral
+                client={client}
+                account={account}
+                // The claim changes the trial, which changes the plan line
+                // further up. Reloading is cheaper than threading the new
+                // status back by hand.
+                onClaimed={() => void run(reportId)}
+              />
+            )}
+
+            <Section theme={theme} title="Your account">
+              <DeleteAccount
+                client={client}
+                onDeleted={() => {
+                  // Nothing left to show. The next load creates an empty
+                  // ledger rather than leaving the screen pointing at rows
+                  // that are gone.
+                  setLedger(null);
+                  void run(reportId);
+                }}
               />
             </Section>
           </>

@@ -41,13 +41,30 @@ import {
   PLANS,
   TRIAL_DAYS,
   entitlementOf,
+  REFERRAL_DAYS,
+  REFERRAL_MAX_DAYS,
+  TRIAL_GRANTS,
+  checkoutUrl,
+  extendTrial,
   isMeaningful,
+  isMeaningfulStripeEvent,
+  judgeReferral,
+  parseStripeEvent,
   parseWebhook,
+  planById,
+  referralDaysEarned,
+  stripeConfigFromEnv,
+  subscriptionFromStripe,
   subscriptionFrom,
   trialEndingAt,
+  webPlansAvailable,
   withinLimit,
+  type Cadence,
   type Entitlement,
+  type PlanId,
+  type StripeConfig,
 } from '@kiwi/pricing';
+import { verifyStripeSignature } from '@kiwi/pricing/stripe-verify';
 import { runBackup } from '@kiwi/backup';
 import { BRAND } from '@kiwi/brand';
 import {
@@ -85,6 +102,8 @@ import {
 declare module 'fastify' {
   interface FastifyRequest {
     kiwiUser?: AuthUser;
+    /** The exact bytes of a webhook body, kept only where a signature needs them. */
+    rawBody?: string;
   }
 }
 
@@ -107,7 +126,11 @@ const PUBLIC_PATHS = new Set(['/health', '/api/waitlist']);
  * beside the public paths, so that the whole set of things the user hook does
  * not cover is readable in one place.
  */
-const OPERATOR_PATHS = new Set(['/api/admin/backup', '/api/billing/webhook']);
+const OPERATOR_PATHS = new Set([
+  '/api/admin/backup',
+  '/api/billing/webhook',
+  '/api/billing/stripe',
+]);
 
 /** Enough to reject a typo; anything stricter rejects real addresses. */
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -177,6 +200,13 @@ export interface ServerOptions {
    * somebody's inbox outlives the deploy that sent it.
    */
   readonly siteUrl?: string;
+  /**
+   * The web Payment Links and the price ids behind them. Defaults to whatever
+   * the environment configures, which is nothing: with no links, the web
+   * cannot sell anything and says so, and the iPhone app is unaffected
+   * because it sells through Apple.
+   */
+  readonly stripe?: StripeConfig;
 }
 
 interface LedgerParams {
@@ -194,12 +224,47 @@ export function buildServer(options: ServerOptions): FastifyInstance {
 
   app.register(cors, { origin: true });
 
+  /**
+   * Keeps the exact bytes of a Stripe webhook body.
+   *
+   * A signature covers the body as sent. Parsing JSON and re-serialising it
+   * reorders nothing in practice and changes whitespace in every case, so a
+   * body that has been through `JSON.parse`/`JSON.stringify` will not verify
+   * — the signature would fail for every genuine delivery and the route would
+   * look like it was under attack.
+   *
+   * Replacing the default parser rather than adding one for a single route,
+   * because Fastify resolves content-type parsers before it resolves routes.
+   * Behaviour for every other route is unchanged: same JSON, same errors.
+   */
+  app.addContentTypeParser(
+    'application/json',
+    { parseAs: 'buffer' },
+    (request, body: Buffer, done) => {
+      const text = body.toString('utf8');
+      if ((request.url.split('?')[0] ?? '') === '/api/billing/stripe') {
+        request.rawBody = text;
+      }
+      if (text.trim() === '') {
+        // What a bodyless POST sends. The handlers all read `request.body?.x`.
+        done(null, null);
+        return;
+      }
+      try {
+        done(null, JSON.parse(text));
+      } catch (cause) {
+        done(cause instanceof Error ? cause : new Error('unreadable JSON'), undefined);
+      }
+    },
+  );
+
   const planner: Planner = options.planner ?? new TemplatePlanner();
   const verifier: TokenVerifier = options.verifier ?? createVerifier();
   const telemetry: Telemetry = options.telemetry ?? telemetryFromEnv();
   const storage: ReceiptStorage = options.storage ?? storageFromEnv();
   const budget: BudgetGuard =
     options.budget ?? createBudgetGuard({ usage: store, limits: limitsFromEnv() });
+  const stripe: StripeConfig = options.stripe ?? stripeConfigFromEnv();
   const mail: EmailSender = options.email ?? senderFromEnv();
   const siteUrl = options.siteUrl ?? process.env['KIWI_SITE_URL'] ?? `https://${BRAND.domain}`;
 
@@ -735,6 +800,21 @@ export function buildServer(options: ServerOptions): FastifyInstance {
             ? null
             : Math.max(0, entitlement.limits.aiCapturesPerMonth - capturesUsed),
       },
+      referral: {
+        // Created on first read, which is this call: most accounts never
+        // share a code, and a row at sign-up for a feature most people ignore
+        // is a row for nothing.
+        code: store.referralCodeFor(user.id),
+        claims: store.countReferralClaims(store.referralCodeFor(user.id)),
+        daysEarned: referralDaysEarned(store.countReferralClaims(store.referralCodeFor(user.id))),
+        // What one referral is worth, so no client hard-codes the number.
+        days: REFERRAL_DAYS,
+        maxDays: REFERRAL_MAX_DAYS,
+        claimed: store.referralClaimedBy(user.id) !== null,
+      },
+      // Which plans can be bought on the web at all. Empty until Payment
+      // Links are configured, and the app reads it rather than guessing.
+      webCheckout: webPlansAvailable(stripe),
       // The price list, so the paywall is never a second copy of it.
       plans: PLANS,
       foundingYear: FOUNDING_YEAR,
@@ -917,6 +997,186 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     void telemetry.capture('subscription_changed', { type: event.type }, event.appUserId);
 
     return { ok: true, applied: true, type: event.type };
+  });
+
+  /**
+   * Where to go to buy this plan on the web.
+   *
+   * A Payment Link with the account id appended, and no more than that: no
+   * Stripe API key is held here, nothing is created on their side, and this
+   * route makes no network call. The id in the query string is the account id
+   * and nothing else — it travels through a URL, a third party's dashboard
+   * and their logs, so an email in it would be an email in all three.
+   *
+   * 503 rather than 404 when nothing is configured, because the plan exists
+   * and the shop does not: the app can then say "not on the web yet" instead
+   * of "no such plan".
+   */
+  app.get<{ Querystring: { plan?: string; cadence?: string } }>(
+    '/api/billing/checkout',
+    async (request, reply) => {
+      const user = userOf(request);
+      const plan = request.query.plan === 'pro' ? 'pro' : ('plus' as PlanId);
+      const cadence: Cadence = request.query.cadence === 'monthly' ? 'monthly' : 'yearly';
+
+      const url = checkoutUrl(stripe, plan, cadence, user.id);
+      if (url === null) {
+        return reply.status(503).send({
+          error: 'web_checkout_unavailable',
+          message: 'Nothing is on sale on the web yet. The iPhone app sells through Apple.',
+          available: webPlansAvailable(stripe),
+        });
+      }
+
+      void telemetry.capture('checkout_opened', { plan, cadence }, user.id);
+      return { url, plan, cadence };
+    },
+  );
+
+  /**
+   * What Stripe says was bought.
+   *
+   * Two events, and neither is enough on its own: the completed checkout
+   * carries the account id and no price, the subscription carries the price
+   * and no account id, and both carry the customer. So the first records the
+   * customer-to-account link and the second resolves through it.
+   *
+   * They can arrive in either order. When a subscription event names a
+   * customer this service has never seen, the answer is 409 rather than 200:
+   * Stripe retries a non-2xx with backoff, and by the next attempt the
+   * checkout will have landed. Swallowing it would silently lose a purchase
+   * somebody paid for, which is the one failure here that costs money.
+   *
+   * With no signing secret set the route refuses every caller. An open
+   * billing webhook is a free Pro subscription for anyone who finds it.
+   */
+  app.post('/api/billing/stripe', async (request, reply) => {
+    const secret = process.env['STRIPE_WEBHOOK_SECRET'] ?? '';
+    if (secret === '') {
+      return reply.status(503).send({
+        error: 'billing_not_configured',
+        message: 'No STRIPE_WEBHOOK_SECRET is set, so purchases cannot be verified.',
+      });
+    }
+
+    const verdict = verifyStripeSignature(
+      request.rawBody ?? '',
+      String(request.headers['stripe-signature'] ?? ''),
+      secret,
+    );
+    if (!verdict.ok) {
+      // The reason goes in the response, not a log line with the body in it:
+      // it is useful to whoever is configuring the endpoint and reveals
+      // nothing, because they already hold the secret or they do not.
+      return reply.status(401).send({ error: 'bad_signature', message: verdict.why });
+    }
+
+    const event = parseStripeEvent(request.body);
+    if (event === null) return reply.status(400).send({ error: 'unreadable_event' });
+    if (!isMeaningfulStripeEvent(event)) {
+      return { ok: true, applied: false, type: event.type };
+    }
+    if (event.customerId === null) {
+      return { ok: true, applied: false, type: event.type, why: 'no customer on the event' };
+    }
+
+    if (event.kind === 'checkout-completed') {
+      if (event.userId === null) {
+        // A Payment Link opened without the id appended — somebody who found
+        // the bare link. There is no account to credit and no way to find
+        // one, so it is recorded and not acted on.
+        void telemetry.capture('checkout_unattributed', {});
+        return { ok: true, applied: false, type: event.type, why: 'no client_reference_id' };
+      }
+      store.linkBillingCustomer('stripe', event.customerId, event.userId);
+      return { ok: true, applied: true, type: event.type };
+    }
+
+    const userId = store.userForBillingCustomer('stripe', event.customerId);
+    if (userId === null) {
+      return reply.status(409).send({
+        error: 'customer_not_linked',
+        message: 'This customer has no account yet. Retry after the checkout event.',
+      });
+    }
+
+    store.saveSubscription(
+      userId,
+      subscriptionFromStripe(event, stripe, store.getSubscription(userId)),
+    );
+
+    void telemetry.capture('subscription_changed', { type: event.type }, userId);
+    return { ok: true, applied: true, type: event.type };
+  });
+
+  /**
+   * Claim somebody's referral code.
+   *
+   * Both sides get trial days, which is the only reward this product can give
+   * away honestly before it has revenue — see @kiwi/pricing's referral
+   * module for why the cap is the whole of the anti-abuse story.
+   *
+   * The refusals are told apart on purpose. "That code does not exist" and
+   * "that is your own code" are different mistakes, and a person who mistyped
+   * should be told to check rather than left guessing.
+   */
+  app.post<{ Body: { code?: string } }>('/api/account/referral', async (request, reply) => {
+    const user = userOf(request);
+    const code = (request.body?.code ?? '').trim().toUpperCase();
+    if (code === '') {
+      return reply.status(400).send({ error: 'no_code', message: 'Send a code to claim.' });
+    }
+
+    const referrer = store.userForReferralCode(code);
+    const outcome = judgeReferral({
+      claimant: user.id,
+      referrer,
+      alreadyClaimed: store.referralClaimedBy(user.id) !== null,
+      referrerClaims: store.countReferralClaims(code),
+    });
+
+    if (!outcome.ok) {
+      return reply.status(400).send({
+        error: outcome.why,
+        message:
+          outcome.why === 'unknown-code'
+            ? 'No such code. Check it against the one you were sent.'
+            : outcome.why === 'your-own-code'
+              ? 'That is your own code. Send it to somebody else.'
+              : 'This account has already used a referral code.',
+      });
+    }
+
+    // Recorded before anything is granted: the row is what makes "once, ever"
+    // true, and a reward granted before it would be granted twice by two
+    // requests arriving together.
+    if (!store.recordReferralClaim(user.id, code)) {
+      return reply.status(400).send({
+        error: 'already-claimed',
+        message: 'This account has already used a referral code.',
+      });
+    }
+
+    const now = new Date().toISOString();
+    store.saveSubscription(
+      user.id,
+      extendTrial(store.getSubscription(user.id), outcome.days, now),
+    );
+
+    if (outcome.referrerDays > 0 && referrer !== null) {
+      store.saveSubscription(
+        referrer,
+        extendTrial(store.getSubscription(referrer), outcome.referrerDays, now),
+      );
+    }
+
+    void telemetry.capture('referral_claimed', { days: outcome.days }, user.id);
+
+    return {
+      ok: true,
+      days: outcome.days,
+      message: `${outcome.days} days of ${planById(TRIAL_GRANTS).name} added to your trial.`,
+    };
   });
 
   /** Reports the user, or their own AI over MCP, has saved (FR-ANA-08). */

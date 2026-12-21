@@ -117,6 +117,20 @@ export interface AccountStatus {
     readonly aiCapturesThisMonth: number;
     readonly aiCapturesRemaining: number | null;
   };
+  readonly referral: {
+    /** This account's own code, to share. */
+    readonly code: string;
+    /** How many accounts have come in on it. */
+    readonly claims: number;
+    readonly daysEarned: number;
+    /** What one referral is worth, so no client hard-codes it. */
+    readonly days: number;
+    readonly maxDays: number;
+    /** Whether this account has already used somebody else's code. */
+    readonly claimed: boolean;
+  };
+  /** Which `plan-cadence` pairs can be bought on the web. Empty until set up. */
+  readonly webCheckout: readonly string[];
   readonly plans: readonly Plan[];
   readonly foundingYear: Price;
   readonly trialDays: number;
@@ -179,6 +193,25 @@ export class KiwiClient {
    */
   account(): Promise<AccountStatus> {
     return this.#request('/api/account');
+  }
+
+  /**
+   * Where to buy a plan on the web.
+   *
+   * Returns a URL to open, or throws when nothing is on sale on the web yet —
+   * which is the repository's shipped state, and why the app reads
+   * `webCheckout` before offering the button.
+   */
+  checkoutUrl(plan: PlanId, cadence: 'monthly' | 'yearly'): Promise<{ url: string }> {
+    return this.#request(`/api/billing/checkout?plan=${plan}&cadence=${cadence}`);
+  }
+
+  /** Claim somebody's referral code. Once per account, ever. */
+  claimReferral(code: string): Promise<{ ok: boolean; days: number; message: string }> {
+    return this.#request('/api/account/referral', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
   }
 
   /**

@@ -22,6 +22,7 @@ import type { ScalarFact, SeriesFact } from '@kiwi/metrics';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarSeries, KpiRow, SeriesTable } from './components/Facts.tsx';
 import { AccountSection } from './components/Account.tsx';
+import { Referral } from './components/Referral.tsx';
 import { AskBar } from './components/Ask.tsx';
 import { SignIn } from './components/SignIn.tsx';
 import { authApi, currentToken, sessionStore, signInConfigured } from './session.ts';
@@ -382,6 +383,17 @@ export default function App() {
           onOpen={setOpenTxn}
         />
       </section>
+
+      {account !== null && (
+        <Referral
+          client={client}
+          account={account}
+          // The claim changes the trial, which changes the plan line in the
+          // section below it. Reloading is cheaper than threading the new
+          // account status back up by hand.
+          onClaimed={() => void refresh()}
+        />
+      )}
 
       <AccountSection
         client={client}

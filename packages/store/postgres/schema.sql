@@ -431,3 +431,51 @@ create table if not exists onboarding_answer (
 
 alter table onboarding_answer enable row level security;
 alter table onboarding_answer force row level security;
+
+-- Which Stripe customer is which account; see the SQLite schema for why the
+-- row has to exist at all. Deny-all: only the webhook route writes it, and no
+-- client has any business reading a processor's customer ids.
+create table if not exists billing_customer (
+  provider    text not null,
+  customer_id text not null,
+  user_id     uuid not null references auth.users(id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  primary key (provider, customer_id)
+);
+
+create index if not exists billing_customer_by_user on billing_customer(user_id);
+
+alter table billing_customer enable row level security;
+alter table billing_customer force row level security;
+
+-- A user's own referral code; see the SQLite schema.
+--
+-- Deny-all although it is the user's own row, which looks wrong and is not: a
+-- policy allowing a user to select their own row would also have to be
+-- written so that it cannot be used to look up somebody else's code, and a
+-- code is the one field here that is designed to be passed around. The API
+-- reads it for the owner and hands back only theirs.
+create table if not exists referral (
+  user_id    uuid primary key references auth.users(id) on delete cascade,
+  code       text not null,
+  created_at timestamptz not null default now()
+);
+
+create unique index if not exists referral_code_unique on referral(code);
+
+alter table referral enable row level security;
+alter table referral force row level security;
+
+-- Who came in on whose code; see the SQLite schema. Deny-all: a reward is
+-- granted by the server and a client that could write here would grant itself
+-- one.
+create table if not exists referral_claim (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  code    text not null,
+  at      timestamptz not null default now()
+);
+
+create index if not exists referral_claim_by_code on referral_claim(code);
+
+alter table referral_claim enable row level security;
+alter table referral_claim force row level security;

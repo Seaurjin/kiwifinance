@@ -21,6 +21,10 @@ export default defineConfig({
       '@kiwi/model-router': pkg('model-router'),
       '@kiwi/report-spec': pkg('report-spec'),
       '@kiwi/planner': pkg('planner'),
+      // The longer specifier first: Vite matches aliases by prefix.
+      '@kiwi/pricing/stripe-verify': fileURLToPath(
+        new URL('./packages/pricing/src/stripe-verify.ts', import.meta.url),
+      ),
       '@kiwi/pricing': pkg('pricing'),
       '@kiwi/storage': pkg('storage'),
       '@kiwi/store': pkg('store'),

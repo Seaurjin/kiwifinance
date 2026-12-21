@@ -96,6 +96,19 @@ export default defineRailway(() => {
       // rather than defaulting to open.
       REVENUECAT_WEBHOOK_SECRET: preserve(),
 
+      // Web checkout. The signing secret is the only credential: Payment
+      // Links need no API key, so the worst a leak allows is a forged
+      // entitlement, not a charge. Unset, the webhook refuses every caller.
+      STRIPE_WEBHOOK_SECRET: preserve(),
+      STRIPE_LINK_PLUS_MONTHLY: preserve(),
+      STRIPE_LINK_PLUS_YEARLY: preserve(),
+      STRIPE_LINK_PRO_MONTHLY: preserve(),
+      STRIPE_LINK_PRO_YEARLY: preserve(),
+      STRIPE_PRICE_PLUS_MONTHLY: preserve(),
+      STRIPE_PRICE_PLUS_YEARLY: preserve(),
+      STRIPE_PRICE_PRO_MONTHLY: preserve(),
+      STRIPE_PRICE_PRO_YEARLY: preserve(),
+
       // Transactional mail. Both of these together turn sending on; either
       // alone is refused rather than guessed at, because the failure mode of
       // guessing is mail that is accepted and never arrives. Unset, the API

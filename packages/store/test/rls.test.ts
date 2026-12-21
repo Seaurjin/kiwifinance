@@ -48,8 +48,27 @@ const tables = [...sql.matchAll(/create table if not exists (\w+)/g)].map((match
  *
  * `onboarding_answer` is the fourth, for the same shape of reason: one answer
  * to one question, written through the API and read back only as a count.
+ *
+ * `billing_customer` is the fifth: a payment processor's customer ids, joined
+ * to accounts by the webhook. No client has any business reading them.
+ *
+ * `referral` and `referral_claim` are the last two, and they are the ones
+ * where the decision looks wrong. A user's referral code is their own row, so
+ * why not a policy letting them select it? Because the code is the one field
+ * here designed to be passed around, and a policy that returns "the row whose
+ * user_id is me" is one predicate change away from one that returns anybody's
+ * code. The API hands each caller their own and nobody else's. A claim grants
+ * a reward, so a client that could write one would grant itself the reward.
  */
-const DENY_ALL = new Set(['waitlist', 'ai_usage', 'subscription', 'onboarding_answer']);
+const DENY_ALL = new Set([
+  'waitlist',
+  'ai_usage',
+  'subscription',
+  'onboarding_answer',
+  'billing_customer',
+  'referral',
+  'referral_claim',
+]);
 
 describe('the Postgres schema', () => {
   it('declares the tables the local schema has', () => {
@@ -71,6 +90,9 @@ describe('the Postgres schema', () => {
         'ai_usage',
         'subscription',
         'onboarding_answer',
+        'billing_customer',
+        'referral',
+        'referral_claim',
       ]),
     );
   });

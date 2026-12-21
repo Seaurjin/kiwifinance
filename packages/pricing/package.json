@@ -5,6 +5,7 @@
   "type": "module",
   "description": "What Kiwi costs, what each plan allows, and what the store said",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./stripe-verify": "./src/stripe-verify.ts"
   }
 }
