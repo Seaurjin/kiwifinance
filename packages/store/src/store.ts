@@ -906,6 +906,159 @@ export class LedgerStore {
     return Number(row?.['n'] ?? 0);
   }
 
+  /** Captures a model was paid to read, this month (YYYY-MM). */
+  modelCapturesThisMonth(userId: string, month: string): number {
+    const row = this.#db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM ai_usage
+         WHERE user_id = ? AND task = 'extract' AND substr(at, 1, 7) = ?`,
+      )
+      .get(userId, month) as Row | undefined;
+    return Number(row?.['n'] ?? 0);
+  }
+
+  // -------------------------------------------------------------------------
+  // What the store says someone has bought
+  //
+  // Read on every request that costs something, so it is one row by primary
+  // key and nothing more.
+  // -------------------------------------------------------------------------
+
+  getSubscription(userId: string): {
+    plan: 'free' | 'plus' | 'pro';
+    expiresAt: string | null;
+    trialEndsAt: string | null;
+    inGracePeriod?: boolean;
+  } {
+    const row = this.#db
+      .prepare(
+        `SELECT plan, expires_at, trial_ends_at, grace FROM subscription WHERE user_id = ?`,
+      )
+      .get(userId) as Row | undefined;
+
+    if (row === undefined) {
+      return { plan: 'free', expiresAt: null, trialEndsAt: null };
+    }
+
+    const plan = String(row['plan'] ?? 'free');
+    return {
+      // A plan this build does not know about reads as free rather than
+      // throwing: a row written by a newer deploy must not take the API down.
+      plan: plan === 'plus' || plan === 'pro' ? plan : 'free',
+      expiresAt: (row['expires_at'] as string | null) ?? null,
+      trialEndsAt: (row['trial_ends_at'] as string | null) ?? null,
+      ...(Number(row['grace'] ?? 0) === 1 ? { inGracePeriod: true as const } : {}),
+    };
+  }
+
+  saveSubscription(
+    userId: string,
+    subscription: {
+      plan: string;
+      expiresAt: string | null;
+      trialEndsAt: string | null;
+      inGracePeriod?: boolean | undefined;
+    },
+  ): void {
+    this.#db
+      .prepare(
+        `INSERT INTO subscription (user_id, plan, expires_at, trial_ends_at, grace, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           plan = excluded.plan,
+           expires_at = excluded.expires_at,
+           trial_ends_at = excluded.trial_ends_at,
+           grace = excluded.grace,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        userId,
+        subscription.plan,
+        subscription.expiresAt,
+        subscription.trialEndsAt,
+        subscription.inGracePeriod === true ? 1 : 0,
+        this.#now(),
+      );
+  }
+
+  /**
+   * Starts the trial, once.
+   *
+   * Returns the trial already in force when there is one. A second trial is
+   * not a bug to be caught in the client — a reinstall, a second device and a
+   * tapped-twice button all arrive here, and the answer to each is the same
+   * trial they already have.
+   */
+  startTrialOnce(userId: string, endsAt: string): { trialEndsAt: string; started: boolean } {
+    const existing = this.getSubscription(userId);
+    if (existing.trialEndsAt !== null) {
+      return { trialEndsAt: existing.trialEndsAt, started: false };
+    }
+    this.saveSubscription(userId, { ...existing, trialEndsAt: endsAt });
+    return { trialEndsAt: endsAt, started: true };
+  }
+
+  /**
+   * Forgets everything belonging to one user (FR-ACC-03).
+   *
+   * Hard deletes, not the soft delete a transaction gets: a user asking to be
+   * forgotten is asking for the row to be gone, and a `deleted_at` column is
+   * not gone. Returns what went, so the caller can tell them.
+   */
+  deleteEverythingOwnedBy(userId: string): {
+    ledgers: number;
+    transactions: number;
+    savedReports: number;
+  } {
+    const ledgerIds = (
+      this.#db.prepare(`SELECT id FROM ledger WHERE owner_id = ?`).all(userId) as Row[]
+    ).map((row) => String(row['id']));
+
+    let transactions = 0;
+    let savedReports = 0;
+
+    for (const ledgerId of ledgerIds) {
+      const counted = this.#db
+        .prepare(`SELECT COUNT(*) AS n FROM txn WHERE ledger_id = ?`)
+        .get(ledgerId) as Row | undefined;
+      transactions += Number(counted?.['n'] ?? 0);
+      const reports = this.#db
+        .prepare(`SELECT COUNT(*) AS n FROM saved_report WHERE ledger_id = ?`)
+        .get(ledgerId) as Row | undefined;
+      savedReports += Number(reports?.['n'] ?? 0);
+
+      // Children first: SQLite does not enforce foreign keys unless asked,
+      // so orphaned rows would otherwise survive the ledger they belonged to
+      // and come back attached to a recycled id.
+      this.#db.prepare(`DELETE FROM mcp_access_log WHERE ledger_id = ?`).run(ledgerId);
+      this.#db.prepare(`DELETE FROM saved_report WHERE ledger_id = ?`).run(ledgerId);
+      this.#db.prepare(`DELETE FROM category_rule WHERE ledger_id = ?`).run(ledgerId);
+      this.#db.prepare(`DELETE FROM budget WHERE ledger_id = ?`).run(ledgerId);
+      this.#db
+        .prepare(
+          `DELETE FROM provenance WHERE id IN (
+             SELECT provenance_id FROM txn WHERE ledger_id = ? AND provenance_id IS NOT NULL
+           )`,
+        )
+        .run(ledgerId);
+      this.#db
+        .prepare(`DELETE FROM event_log WHERE entity_id IN (SELECT id FROM txn WHERE ledger_id = ?)`)
+        .run(ledgerId);
+      this.#db.prepare(`DELETE FROM txn WHERE ledger_id = ?`).run(ledgerId);
+      this.#db.prepare(`DELETE FROM merchant WHERE ledger_id = ?`).run(ledgerId);
+      this.#db.prepare(`DELETE FROM category WHERE ledger_id = ?`).run(ledgerId);
+      this.#db.prepare(`DELETE FROM account WHERE ledger_id = ?`).run(ledgerId);
+      this.#db.prepare(`DELETE FROM ledger WHERE id = ?`).run(ledgerId);
+    }
+
+    // Not scoped to a ledger, and both are about the person rather than the
+    // books: what they were billed for, and what they cost.
+    this.#db.prepare(`DELETE FROM subscription WHERE user_id = ?`).run(userId);
+    this.#db.prepare(`DELETE FROM ai_usage WHERE user_id = ?`).run(userId);
+
+    return { ledgers: ledgerIds.length, transactions, savedReports };
+  }
+
   // -------------------------------------------------------------------------
   // The waitlist
   //

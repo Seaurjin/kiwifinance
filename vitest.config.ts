@@ -20,6 +20,7 @@ export default defineConfig({
       '@kiwi/model-router': pkg('model-router'),
       '@kiwi/report-spec': pkg('report-spec'),
       '@kiwi/planner': pkg('planner'),
+      '@kiwi/pricing': pkg('pricing'),
       '@kiwi/storage': pkg('storage'),
       '@kiwi/store': pkg('store'),
       '@kiwi/telemetry': pkg('telemetry'),

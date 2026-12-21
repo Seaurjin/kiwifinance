@@ -401,3 +401,19 @@ alter table ai_usage enable row level security;
 alter table ai_usage force row level security;
 
 -- Deliberately no policy: only the service role reads this.
+
+-- What the store says a user has bought; see the SQLite schema for why the
+-- app is never asked. Row-level security is on and there is no policy: only
+-- the API's service role writes here, and a client reads its own entitlement
+-- through the API, which resolves it rather than handing over the row.
+create table if not exists subscription (
+  user_id       uuid primary key references auth.users(id) on delete cascade,
+  plan          text not null default 'free',
+  expires_at    timestamptz,
+  trial_ends_at timestamptz,
+  grace         boolean not null default false,
+  updated_at    timestamptz not null default now()
+);
+
+alter table subscription enable row level security;
+alter table subscription force row level security;

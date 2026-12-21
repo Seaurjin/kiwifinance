@@ -7,6 +7,7 @@
  */
 
 import type { Account, Budget, Category, Ledger, Transaction } from '@kiwi/ledger';
+import type { Entitlement, Limits, Plan, PlanId, Price } from '@kiwi/pricing';
 import type { MetricDefinition } from '@kiwi/metrics';
 import type { FactSet, ReportSpec } from '@kiwi/report-spec';
 
@@ -97,6 +98,28 @@ export interface KiwiClientOptions {
   readonly fetch?: typeof fetch | undefined;
 }
 
+/**
+ * What `GET /api/account` answers.
+ *
+ * The plan table travels with it, so the paywall renders from one source
+ * rather than from a copy of the price list compiled into the app. A price
+ * change then reaches a build that is already on someone's phone.
+ */
+export interface AccountStatus {
+  readonly plan: PlanId;
+  readonly onTrial: boolean;
+  readonly trialDaysLeft: number;
+  readonly lapsed: boolean;
+  readonly limits: Limits;
+  readonly usage: {
+    readonly aiCapturesThisMonth: number;
+    readonly aiCapturesRemaining: number | null;
+  };
+  readonly plans: readonly Plan[];
+  readonly foundingYear: Price;
+  readonly trialDays: number;
+}
+
 export class KiwiClient {
   readonly #baseUrl: string;
   readonly #fetch: typeof fetch;
@@ -141,6 +164,24 @@ export class KiwiClient {
 
   listLedgers(): Promise<{ ledgers: Ledger[] }> {
     return this.#request('/api/ledgers');
+  }
+
+  /**
+   * The plan in force, its limits, and what is left of them.
+   *
+   * Always read from the server, never assembled here. The server is what
+   * will refuse the next capture, so anything the client works out for itself
+   * is a second opinion that will eventually be the wrong one — and the user
+   * would meet that disagreement as a refusal in the middle of recording
+   * something.
+   */
+  account(): Promise<AccountStatus> {
+    return this.#request('/api/account');
+  }
+
+  /** Starts the trial. Idempotent: the same trial comes back if one exists. */
+  startTrial(): Promise<{ trialEndsAt: string; started: boolean; entitlement: Entitlement }> {
+    return this.#request('/api/account/trial', { method: 'POST' });
   }
 
   overview(ledgerId: string): Promise<LedgerOverview> {

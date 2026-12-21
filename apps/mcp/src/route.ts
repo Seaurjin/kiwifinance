@@ -16,6 +16,7 @@
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { AuthError, bearerToken, type TokenVerifier } from '@kiwi/auth';
+import { entitlementOf } from '@kiwi/pricing';
 import { BRAND } from '@kiwi/brand';
 import type { LedgerStore } from '@kiwi/store';
 import type { FastifyInstance } from 'fastify';
@@ -48,6 +49,24 @@ export function registerMcpRoute(app: FastifyInstance, options: McpRouteOptions)
       return unauthorized(
         error instanceof AuthError ? error.message : 'Could not verify that token.',
       );
+    }
+
+    // MCP is what Pro sells, so the plan is checked here rather than in the
+    // app. This route is the reason the entitlement is never read from the
+    // client: anyone who can reach it is already holding a valid token and
+    // speaking JSON-RPC, so a paywall rendered in a screen protects nothing.
+    //
+    // 402 rather than 403, and with a sentence rather than a code, because
+    // the caller is somebody's AI assistant and the sentence is what it will
+    // relay to them.
+    const entitlement = entitlementOf(store.getSubscription(user.id), new Date().toISOString());
+    if (!entitlement.limits.mcp) {
+      return reply.status(402).send({
+        error: 'plan_required',
+        message:
+          `Connecting your own AI to ${BRAND.shortName} is part of Pro. ` +
+          'Your ledger is unaffected, and export is available on every plan.',
+      });
     }
 
     // Which ledger: the one named, if it is theirs, or their first. A ledger

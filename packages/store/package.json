@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "SQLite persistence for the ledger, on node:sqlite — no native build step.",
+  "description": "SQLite persistence for the ledger, on node:sqlite \u2014 no native build step.",
   "exports": {
     ".": "./src/index.ts"
   },

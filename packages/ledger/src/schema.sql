@@ -275,3 +275,23 @@ CREATE TABLE IF NOT EXISTS ai_usage (
 
 CREATE INDEX IF NOT EXISTS ai_usage_by_month ON ai_usage(substr(at, 1, 7));
 CREATE INDEX IF NOT EXISTS ai_usage_by_user ON ai_usage(user_id, at);
+
+-- What the store says a user has bought.
+--
+-- One row per user, replaced in place: the authority is the App Store, and
+-- RevenueCat's webhook is how Kiwi hears about it. The app is never asked
+-- what plan it is on — it knows, and it is the last thing that should be
+-- believed about it, because the MCP surface makes claiming `pro` worth
+-- somebody's afternoon.
+--
+-- The plan is kept when a subscription expires rather than reset to free, so
+-- a lapse stays legible and the app can offer to resubscribe instead of
+-- pretending the person was never a customer.
+CREATE TABLE IF NOT EXISTS subscription (
+  user_id       TEXT PRIMARY KEY,
+  plan          TEXT NOT NULL DEFAULT 'free',
+  expires_at    TEXT,
+  trial_ends_at TEXT,
+  grace         INTEGER NOT NULL DEFAULT 0,
+  updated_at    TEXT NOT NULL
+);

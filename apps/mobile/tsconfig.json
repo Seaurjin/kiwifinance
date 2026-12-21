@@ -19,8 +19,9 @@
       "@kiwi/ledger": ["../../packages/ledger/src/index.ts"],
       "@kiwi/metrics": ["../../packages/metrics/src/index.ts"],
       "@kiwi/report-spec": ["../../packages/report-spec/src/index.ts"],
-      "@kiwi/client": ["../../packages/client/src/index.ts"]
+      "@kiwi/client": ["../../packages/client/src/index.ts"],
+      "@kiwi/pricing": ["../../packages/pricing/src/index.ts"]
     }
   },
-  "include": ["App.tsx", "index.ts", "src/**/*.ts", "src/**/*.tsx"]
+  "include": ["App.tsx", "index.ts", "src/**/*.ts", "src/**/*.tsx", "test/**/*.ts"]
 }

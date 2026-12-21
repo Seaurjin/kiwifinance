@@ -22,6 +22,7 @@ import {
   minorUnitsPerMajor,
   period as makePeriod,
   monthOf,
+  monthKey,
   type IsoDate,
 } from '@kiwi/core';
 import { LedgerInvariantError, type Transaction } from '@kiwi/ledger';
@@ -35,6 +36,18 @@ import {
   type Region,
 } from '@kiwi/model-router';
 import { QuestionEmptyError, TemplatePlanner, type Planner } from '@kiwi/planner';
+import {
+  FOUNDING_YEAR,
+  PLANS,
+  TRIAL_DAYS,
+  entitlementOf,
+  isMeaningful,
+  parseWebhook,
+  subscriptionFrom,
+  trialEndingAt,
+  withinLimit,
+  type Entitlement,
+} from '@kiwi/pricing';
 import { runBackup } from '@kiwi/backup';
 import { receiptKey, storageFromEnv, type ReceiptStorage } from '@kiwi/storage';
 import { telemetryFromEnv, type Telemetry } from '@kiwi/telemetry';
@@ -81,7 +94,7 @@ const PUBLIC_PATHS = new Set(['/health', '/api/waitlist']);
  * beside the public paths, so that the whole set of things the user hook does
  * not cover is readable in one place.
  */
-const OPERATOR_PATHS = new Set(['/api/admin/backup']);
+const OPERATOR_PATHS = new Set(['/api/admin/backup', '/api/billing/webhook']);
 
 /** Enough to reject a typo; anything stricter rejects real addresses. */
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -241,6 +254,38 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       throw new AuthError('missing', 'This endpoint needs an Authorization header.');
     }
     return request.kiwiUser;
+  }
+
+  /**
+   * What this caller is allowed to do, resolved from stored state.
+   *
+   * Never from anything the client sent. The app knows its own entitlement
+   * and is the last thing that should be believed about it: the API is a
+   * public HTTP surface with an MCP server on it, and Pro exists so that
+   * people call it directly.
+   */
+  function entitlementFor(userId: string): Entitlement {
+    return entitlementOf(options.store.getSubscription(userId), new Date().toISOString());
+  }
+
+  /**
+   * Refuses with 402 and the figures behind the refusal.
+   *
+   * 402 rather than 403: the request was understood and the caller is who
+   * they say they are, there is simply a plan in the way. A client can tell
+   * the two apart without parsing a message, which is what lets the app show
+   * a paywall instead of an error.
+   */
+  function paymentRequired(allowance: { reason?: string; limit: number | null; used: number }) {
+    const error = new Error(allowance.reason ?? 'Your plan does not include this.') as Error & {
+      statusCode: number;
+      limit: number | null;
+      used: number;
+    };
+    error.statusCode = 402;
+    error.limit = allowance.limit;
+    error.used = allowance.used;
+    return error;
   }
 
   function notFound(what: string): Error & { statusCode: number } {
@@ -586,6 +631,103 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     },
   );
 
+  // -------------------------------------------------------------------------
+  // The account, and what it is allowed to do
+  // -------------------------------------------------------------------------
+
+  /**
+   * The plan in force, the limits with it, and how much is left.
+   *
+   * One route so that the paywall, the capture bar and the settings screen
+   * all read the same figures the server will enforce. A client that computes
+   * "3 left" itself will eventually disagree with the server, and the user
+   * will meet that disagreement as a refusal in the middle of recording
+   * something.
+   */
+  app.get('/api/account', async (request) => {
+    const user = userOf(request);
+    const entitlement = entitlementFor(user.id);
+    const capturesUsed = store.modelCapturesThisMonth(user.id, monthKey(options.today()));
+
+    return {
+      plan: entitlement.plan,
+      onTrial: entitlement.onTrial,
+      trialDaysLeft: entitlement.trialDaysLeft,
+      lapsed: entitlement.lapsed,
+      limits: entitlement.limits,
+      usage: {
+        aiCapturesThisMonth: capturesUsed,
+        aiCapturesRemaining:
+          entitlement.limits.aiCapturesPerMonth === null
+            ? null
+            : Math.max(0, entitlement.limits.aiCapturesPerMonth - capturesUsed),
+      },
+      // The price list, so the paywall is never a second copy of it.
+      plans: PLANS,
+      foundingYear: FOUNDING_YEAR,
+      trialDays: TRIAL_DAYS,
+    };
+  });
+
+  /**
+   * Starts the trial.
+   *
+   * Idempotent: a reinstall, a second device and a double tap all arrive
+   * here, and each gets back the trial they already have rather than a fresh
+   * fourteen days or an error.
+   */
+  app.post('/api/account/trial', async (request) => {
+    const user = userOf(request);
+    const result = store.startTrialOnce(user.id, trialEndingAt(new Date().toISOString()));
+    if (result.started) void telemetry.capture('trial_started', {}, user.id);
+    return { ...result, entitlement: entitlementFor(user.id) };
+  });
+
+  /**
+   * What RevenueCat says was bought.
+   *
+   * Authenticated with a shared secret rather than a user token, because the
+   * caller is a service. With no secret configured the route refuses every
+   * caller: defaulting to open would mean anybody could grant themselves Pro
+   * with one request, which is the whole reason the app is never asked what
+   * plan it is on.
+   */
+  app.post('/api/billing/webhook', async (request, reply) => {
+    const expected = process.env['REVENUECAT_WEBHOOK_SECRET'] ?? '';
+    if (expected === '') {
+      return reply.status(503).send({
+        error: 'billing_not_configured',
+        message: 'No REVENUECAT_WEBHOOK_SECRET is set, so purchases cannot be verified.',
+      });
+    }
+
+    const offered = (request.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+    const a = Buffer.from(offered);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      return reply.status(401).send({ error: 'unauthorized' });
+    }
+
+    const event = parseWebhook(request.body);
+    if (event === null) {
+      return reply.status(400).send({ error: 'unreadable_event' });
+    }
+    if (!isMeaningful(event)) {
+      // Acknowledged, not acted on. Returning an error would make RevenueCat
+      // retry an event that will never mean anything.
+      return { ok: true, applied: false, type: event.type };
+    }
+
+    const existing = store.getSubscription(event.appUserId);
+    store.saveSubscription(event.appUserId, subscriptionFrom(event, existing));
+
+    // No amounts and no identifiers beyond the user's own id: telemetry never
+    // sees what somebody paid.
+    void telemetry.capture('subscription_changed', { type: event.type }, event.appUserId);
+
+    return { ok: true, applied: true, type: event.type };
+  });
+
   /** Reports the user, or their own AI over MCP, has saved (FR-ANA-08). */
   app.get<{ Params: LedgerParams }>('/api/ledgers/:ledgerId/saved-reports', async (request) => {
     requireLedger(request.params.ledgerId, request);
@@ -715,6 +857,27 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   }
 
   /**
+   * The plan's own limit on model-read captures.
+   *
+   * Only captures a *model* was paid for count. A capture the deterministic
+   * parser served is free to run and is not what the plan sells, so charging
+   * it against the allowance would be billing someone for our own cost
+   * control — the router falls back to the parser when the spend ceiling
+   * says no, and that is the operator's decision, not theirs.
+   */
+  function requireCaptureAllowance(userId: string, setup: ExtractionSetup): void {
+    if (setup.provider === 'stub') return;
+    const entitlement = entitlementFor(userId);
+    const allowance = withinLimit({
+      limit: entitlement.limits.aiCapturesPerMonth,
+      used: options.store.modelCapturesThisMonth(userId, monthKey(options.today())),
+      what: 'AI captures',
+      upgradeTo: 'Plus removes the limit; manual entry is unlimited on every plan.',
+    });
+    if (!allowance.allowed) throw paymentRequired(allowance);
+  }
+
+  /**
    * Records what a call cost, so the next one is measured against it.
    *
    * Only paid calls: the parser is free, and counting it would make the
@@ -736,6 +899,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     async (request) => {
       const ledger = requireLedger(request.params.ledgerId, request);
       const setup = extractorFor(ledger.baseCurrency, userOf(request).id);
+      requireCaptureAllowance(userOf(request).id, setup);
 
       const result = await setup.router.run<{ drafts: unknown[] }>({
         task: 'extract',
@@ -782,6 +946,8 @@ export function buildServer(options: ServerOptions): FastifyInstance {
           'The capture is kept; it can be read once a key is set.',
       });
     }
+
+    requireCaptureAllowance(userOf(request).id, setup);
 
     const image = request.body.imageBase64 ?? '';
     if (image === '') {

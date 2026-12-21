@@ -38,8 +38,15 @@ const tables = [...sql.matchAll(/create table if not exists (\w+)/g)].map((match
  * owner to scope it to and nobody who should be able to enumerate it. Only
  * the service role, which bypasses RLS, touches it. The same goes for
  * `ai_usage`, which is the operator's model spend rather than anyone's data.
+ *
+ * `subscription` is the third: it is what the App Store said, and the only
+ * writer is the billing webhook. A client reads its plan through `GET
+ * /api/account`, which resolves the entitlement rather than handing over the
+ * row — so a policy letting someone select their own subscription would widen
+ * the surface without serving any caller that exists. A client that could
+ * write here could grant itself Pro.
  */
-const DENY_ALL = new Set(['waitlist', 'ai_usage']);
+const DENY_ALL = new Set(['waitlist', 'ai_usage', 'subscription']);
 
 describe('the Postgres schema', () => {
   it('declares the tables the local schema has', () => {
@@ -59,6 +66,7 @@ describe('the Postgres schema', () => {
         'fx_rate_cache',
         'waitlist',
         'ai_usage',
+        'subscription',
       ]),
     );
   });

@@ -12,6 +12,7 @@
 import { BRAND } from '@kiwi/brand';
 import { KiwiClient, formatPeriod, isScalar, isSeries } from '@kiwi/client';
 import type { Category, Ledger, Transaction } from '@kiwi/ledger';
+import type { AccountStatus } from '@kiwi/client';
 import type { ScalarFact, SeriesFact } from '@kiwi/metrics';
 import type { FactSet } from '@kiwi/report-spec';
 import { StatusBar } from 'expo-status-bar';
@@ -30,8 +31,10 @@ import {
 import { BarSeries, KpiRow, type DrillTarget } from './src/components/Facts.tsx';
 import { hasNativeShell, syncNativeShell } from './src/native/shell.ts';
 import { CaptureBar, TraceSheet, TransactionRows } from './src/components/Ledger.tsx';
+import { Paywall } from './src/components/Paywall.tsx';
 import { Reminders } from './src/components/Reminders.tsx';
 import { SignIn } from './src/components/SignIn.tsx';
+import { startPurchases } from './src/purchases.ts';
 import { noteCapture, rescheduleReminders } from './src/reminders.ts';
 import { authApi, currentToken, sessionStore, signInConfigured } from './src/session.ts';
 import { useTheme, type as typeScale } from './src/theme.ts';
@@ -81,6 +84,9 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   /** Screenshots shared into Kiwi that are waiting for an extractor that reads images. */
   const [waitingImages, setWaitingImages] = useState(0);
+  /** The plan, as the server reports it — never worked out here. */
+  const [account, setAccount] = useState<AccountStatus | null>(null);
+  const [paywall, setPaywall] = useState(false);
 
   const categoryNames = useMemo(
     () => new Map(categories.map((category) => [category.id, category.name])),
@@ -92,12 +98,13 @@ export default function App() {
     const first = ledgers[0];
     if (first === undefined) throw new Error('No ledger on the server yet.');
 
-    const [overview, categoryList, reportResult, recentList, review] = await Promise.all([
+    const [overview, categoryList, reportResult, recentList, review, status] = await Promise.all([
       client.overview(first.id),
       client.categories(first.id),
       client.standardReport(first.id, report),
       client.transactions(first.id, { limit: 20 }),
       client.transactions(first.id, { status: 'pending_review', limit: 20 }),
+      client.account(),
     ]);
 
     setLedger(overview.ledger);
@@ -106,6 +113,11 @@ export default function App() {
     setFactSet(reportResult.factSet);
     setRecent(recentList.transactions);
     setPending(review.transactions);
+    setAccount(status);
+
+    // Ties purchases to the account rather than to an anonymous id, which is
+    // what makes a subscription restorable after a reinstall.
+    void startPurchases(overview.ledger.ownerId ?? first.id);
 
     // Tell the extensions where the ledger is, cache the widget's figure, and
     // take in anything the share sheet captured while it was offline. A
@@ -325,6 +337,27 @@ export default function App() {
               </Section>
             )}
 
+            {account !== null && (
+              <Section theme={theme} title="Plan">
+                <Pressable onPress={() => setPaywall(true)}>
+                  <Text style={[typeScale.body, { color: theme.ink }]}>
+                    {account.onTrial
+                      ? `Trial · ${account.trialDaysLeft} ${account.trialDaysLeft === 1 ? 'day' : 'days'} left`
+                      : account.plan === 'free'
+                        ? 'Free'
+                        : account.plan === 'plus'
+                          ? 'Plus'
+                          : 'Pro'}
+                  </Text>
+                  <Text style={[typeScale.meta, { color: theme.muted, marginTop: 2 }]}>
+                    {account.usage.aiCapturesRemaining === null
+                      ? 'Unlimited AI capture.'
+                      : `${account.usage.aiCapturesRemaining} AI captures left this month. Manual entry is unlimited.`}
+                  </Text>
+                </Pressable>
+              </Section>
+            )}
+
             <Section theme={theme} title="Remind me">
               <Reminders />
             </Section>
@@ -357,6 +390,17 @@ export default function App() {
             }}
           />
         </Modalish>
+      )}
+
+      {paywall && account !== null && (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.paper, paddingTop: 60 }]}>
+          <Paywall
+            client={client}
+            account={account}
+            onChanged={setAccount}
+            onClose={() => setPaywall(false)}
+          />
+        </View>
       )}
 
       {openTxn !== null && (
