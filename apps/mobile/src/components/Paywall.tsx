@@ -34,6 +34,7 @@ import {
   type Offer,
 } from '../purchases.ts';
 import { useTheme, type as typeScale } from '../theme.ts';
+import { LegalLinks } from './Legal.tsx';
 
 /** "$7.99" from 799 — only ever shown as an approximation. */
 function approximate(amountMinor: number, currency: string): string {
@@ -255,6 +256,8 @@ export function Paywall({
       {note !== null && (
         <Text style={[typeScale.meta, { color: theme.ink2, marginTop: 14 }]}>{note}</Text>
       )}
+
+      <LegalLinks align="center" />
     </ScrollView>
   );
 }

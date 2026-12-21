@@ -22,6 +22,7 @@ import type { KiwiClient } from '@kiwi/client';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTheme, type as typeScale } from '../theme.ts';
+import { LegalLinks } from './Legal.tsx';
 
 const PHRASE = 'delete';
 
@@ -119,6 +120,8 @@ export function DeleteAccount({
       {result !== null && (
         <Text style={[typeScale.meta, { color: theme.ink2, marginTop: 14 }]}>{result}</Text>
       )}
+
+      <LegalLinks />
     </View>
   );
 }

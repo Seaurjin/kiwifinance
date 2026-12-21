@@ -73,6 +73,19 @@ function discovery(): Plugin {
         }),
       });
 
+      // The privacy policy has to be at a URL that resolves before App Store
+      // review will look at a build. While LEGAL_STATUS is 'draft' these carry
+      // a banner and a noindex, and they stay out of the sitemap and the
+      // footer — see src/legal.ts.
+      const { LEGAL_DOCUMENTS, legalHtml } = await import('./src/legal.ts');
+      for (const document of LEGAL_DOCUMENTS) {
+        this.emitFile({
+          type: 'asset',
+          fileName: `${document.path}/index.html`,
+          source: legalHtml(document, { stylesheets: options.stylesheets }),
+        });
+      }
+
       this.emitFile({ type: 'asset', fileName: 'robots.txt', source: robotsTxt() });
       this.emitFile({
         type: 'asset',

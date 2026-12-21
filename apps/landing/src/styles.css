@@ -301,3 +301,58 @@ footer {
   max-width: 34em;
   padding-top: 72px;
 }
+
+/* ---------- the legal pages ---------- */
+
+/*
+ * Narrower than the site and a touch smaller: these are long and are read
+ * end-to-end by the few people who read them at all, which is the opposite of
+ * how the rest of the site is read.
+ */
+.legal {
+  max-width: 38em;
+}
+
+.legal section {
+  margin: 32px 0;
+}
+
+.legal h2 {
+  font-size: 1.15rem;
+  margin-bottom: 8px;
+}
+
+.legal li {
+  margin: 6px 0;
+}
+
+/* Said plainly, before the clauses, because almost nobody reads the clauses. */
+.legal .summary {
+  border-left: 3px solid var(--ink);
+  padding-left: 18px;
+}
+
+/*
+ * The draft banner. Loud on purpose: a draft policy that reads as finished is
+ * how one gets published by accident.
+ */
+.draft {
+  border: 2px solid #b4541a;
+  background: #fff6ef;
+  padding: 14px 18px;
+  margin: 24px 0;
+}
+
+.draft p {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+/* A decision nobody but the operator can make, left visibly blank. */
+mark.todo {
+  background: #ffe9a8;
+  border-bottom: 2px solid #b4541a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  padding: 0 4px;
+}

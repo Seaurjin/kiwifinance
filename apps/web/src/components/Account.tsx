@@ -19,6 +19,17 @@ import { useCallback, useState } from 'react';
 
 const PHRASE = 'delete';
 
+/**
+ * Where the policy pages live.
+ *
+ * Configuration rather than a constant: the landing site runs on pages.dev
+ * until the domain is pointed at it, and a Privacy link that 404s is worse on
+ * an account page than anywhere else on the site.
+ */
+const SITE = (
+  (import.meta.env['VITE_SITE_URL'] as string | undefined) ?? `https://${BRAND.domain}`
+).replace(/\/+$/, '');
+
 export function AccountSection({
   client,
   account,
@@ -110,6 +121,16 @@ export function AccountSection({
       )}
 
       {result !== null && <p className="note">{result}</p>}
+
+      <p className="note">
+        <a href={`${SITE}/privacy/`} target="_blank" rel="noreferrer">
+          Privacy policy
+        </a>{' '}
+        ·{' '}
+        <a href={`${SITE}/terms/`} target="_blank" rel="noreferrer">
+          Terms of use
+        </a>
+      </p>
     </section>
   );
 }
