@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DECISIONS,
+  ENTITY,
   LEGAL_DOCUMENTS,
   LEGAL_STATUS,
   PRIVACY,
@@ -77,11 +78,19 @@ describe('a draft', () => {
   });
 
   it('shows its blanks rather than filling them with something plausible', () => {
-    // "Kiwi Finance Ltd" as a default would read as finished, which is exactly
+    // A plausible-looking default would read as finished, which is exactly
     // how a draft gets published by accident.
     expect(html).toContain('<mark class="todo"');
-    expect(html).toContain('>ENTITY<');
-    expect(html).not.toContain('[[ENTITY]]');
+    expect(html).toContain('>CONTACT<');
+    expect(html).not.toContain('[[CONTACT]]');
+  });
+
+  it('names the controller, which is settled, rather than leaving it blank', () => {
+    // GDPR and the UK GDPR both want the controller's identity. A policy
+    // whose controller is a blank is not a policy, so this is the one of the
+    // four that had to be filled before anything else could be.
+    expect(html).toContain(ENTITY);
+    expect(html).toContain('QubitRise Limited');
   });
 });
 

@@ -27,6 +27,17 @@
 
 import { BRAND } from '@kiwi/brand';
 
+/**
+ * The company that holds the data.
+ *
+ * Settled, so it is a constant rather than a blank. The Hong Kong company
+ * registration number is not here: GDPR and the UK GDPR want the controller's
+ * identity and contact details, which a registered name and a working inbox
+ * give, and a number nobody has supplied would be a second blank for a field
+ * that is not required. Add it here when it is to hand.
+ */
+export const ENTITY = 'QubitRise Limited, a company registered in Hong Kong';
+
 export type LegalStatus = 'draft' | 'in-force';
 
 /**
@@ -47,11 +58,6 @@ export interface Decision {
 }
 
 export const DECISIONS: readonly Decision[] = [
-  {
-    placeholder: 'ENTITY',
-    what: 'The company that holds the data — its registered name and number.',
-    why: 'A privacy policy has to name a controller. "The developer" is not one, and under UK and EU law a policy without a named controller is not a policy.',
-  },
   {
     placeholder: 'JURISDICTION',
     what: "Which country's law governs the terms, and whose courts hear a dispute.",
@@ -113,7 +119,7 @@ export const PRIVACY: LegalDocument = {
     {
       heading: 'Who holds it',
       body: [
-        `[[ENTITY]] is the controller of the personal data described here. Write to [[CONTACT]] about any of it, including to ask for a copy, a correction or a deletion.`,
+        `${ENTITY} is the controller of the personal data described here. Write to [[CONTACT]] about any of it, including to ask for a copy, a correction or a deletion.`,
         'A request is answered within one month. If it is refused — which happens only where the law allows it, for example a request to delete records the company is separately required to keep — the refusal says which exemption it rests on.',
       ],
     },
@@ -186,7 +192,7 @@ export const PRIVACY: LegalDocument = {
     {
       heading: 'Your rights',
       body: [
-        'If you are in the UK or the EU: access, rectification, erasure, restriction, portability, and objection, under the UK GDPR and the GDPR. The lawful basis for holding your books is the contract between you and [[ENTITY]] — the app cannot do its job without them. For error reports and product events it is legitimate interest, and you can object.',
+        `If you are in the UK or the EU: access, rectification, erasure, restriction, portability, and objection, under the UK GDPR and the GDPR. The lawful basis for holding your books is the contract between you and ${ENTITY} — the app cannot do its job without them. For error reports and product events it is legitimate interest, and you can object.`,
         'If you are in California: the right to know, to delete, and to opt out of sale. Nothing here is sold, so there is nothing to opt out of.',
         'Either way, the quickest route is the export button and the delete button, which do not require writing to anybody. Write to [[CONTACT]] for anything they do not cover, or complain to your data protection authority if the answer is unsatisfactory.',
       ],
@@ -230,7 +236,7 @@ export const TERMS: LegalDocument = {
     {
       heading: 'The agreement',
       body: [
-        `These terms are between you and [[ENTITY]]. Using the app means accepting them. If you do not, the app is not for you, and nothing obliges you to keep an account.`,
+        `These terms are between you and ${ENTITY}. Using the app means accepting them. If you do not, the app is not for you, and nothing obliges you to keep an account.`,
       ],
     },
     {
