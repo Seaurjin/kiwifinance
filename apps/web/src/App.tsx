@@ -8,12 +8,20 @@
  */
 
 import { BRAND } from '@kiwi/brand';
-import { KiwiClient, formatPeriod, isScalar, isSeries, type ReportPlan } from '@kiwi/client';
+import {
+  KiwiClient,
+  formatPeriod,
+  isScalar,
+  isSeries,
+  type AccountStatus,
+  type ReportPlan,
+} from '@kiwi/client';
 import type { FactSet } from '@kiwi/report-spec';
 import type { Category, Ledger, Transaction } from '@kiwi/ledger';
 import type { ScalarFact, SeriesFact } from '@kiwi/metrics';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarSeries, KpiRow, SeriesTable } from './components/Facts.tsx';
+import { AccountSection } from './components/Account.tsx';
 import { AskBar } from './components/Ask.tsx';
 import { SignIn } from './components/SignIn.tsx';
 import { authApi, currentToken, sessionStore, signInConfigured } from './session.ts';
@@ -62,6 +70,8 @@ export default function App() {
   const [openTxn, setOpenTxn] = useState<string | null>(null);
   const [mcpAccess, setMcpAccess] = useState<McpEntry[]>([]);
   const [skill, setSkill] = useState<{ slug: string; files: Record<string, string> } | null>(null);
+  /** The plan, as the server reports it. Never worked out here. */
+  const [account, setAccount] = useState<AccountStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [signedIn, setSignedIn] = useState(!signInConfigured || sessionStore?.signedIn === true);
@@ -73,14 +83,16 @@ export default function App() {
 
   const load = useCallback(
     async (ledgerId: string, report: string) => {
-      const [overview, categoryList, reportResult, recent, review, access] = await Promise.all([
-        client.overview(ledgerId),
-        client.categories(ledgerId),
-        client.standardReport(ledgerId, report),
-        client.transactions(ledgerId, { limit: 20 }),
-        client.transactions(ledgerId, { status: 'pending_review', limit: 20 }),
-        client.mcpAccess(ledgerId),
-      ]);
+      const [overview, categoryList, reportResult, recent, review, access, status] =
+        await Promise.all([
+          client.overview(ledgerId),
+          client.categories(ledgerId),
+          client.standardReport(ledgerId, report),
+          client.transactions(ledgerId, { limit: 20 }),
+          client.transactions(ledgerId, { status: 'pending_review', limit: 20 }),
+          client.mcpAccess(ledgerId),
+          client.account(),
+        ]);
 
       setLedger(overview.ledger);
       setAccountId(overview.accounts[0]?.id ?? '');
@@ -90,6 +102,7 @@ export default function App() {
       setTransactions(recent.transactions);
       setPending(review.transactions);
       setMcpAccess(access.entries);
+      setAccount(status);
     },
     [],
   );
@@ -369,6 +382,17 @@ export default function App() {
           onOpen={setOpenTxn}
         />
       </section>
+
+      <AccountSection
+        client={client}
+        account={account}
+        onDeleted={() => {
+          // The ledger is gone. The next load creates an empty one rather than
+          // leaving the page pointing at something that no longer exists.
+          setLedger(null);
+          void refresh();
+        }}
+      />
 
       {drill !== null && (
         <SourceDrawer

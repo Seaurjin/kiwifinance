@@ -194,3 +194,29 @@ h2 .count { color: var(--caution); }
 @media (max-width: 640px) {
   .plan-note { grid-template-columns: 1fr; gap: 2px; }
 }
+
+/* The way out.
+   Bordered rather than loud: this is not a feature to advertise, and a red
+   panel shouting at somebody reading their settings is its own kind of
+   pressure. It has to be findable and unmissable once opened — not scary. */
+.danger {
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--risk);
+  padding: 16px;
+  margin-top: 12px;
+}
+.danger input {
+  margin-top: 12px;
+  width: 100%;
+  max-width: 320px;
+}
+.danger-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.danger-actions button:first-child:not(:disabled) {
+  border-color: var(--risk);
+  color: var(--risk);
+}
