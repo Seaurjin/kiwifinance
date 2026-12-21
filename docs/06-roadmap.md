@@ -133,11 +133,15 @@
 | **隐私政策 / 使用条款** | 两页草稿 + 提审用的隐私清单答案。**四个空格等 Dave 定**,填完才能改 `LEGAL_STATUS`,有测试守着这一步 | [`12-legal.md`](./12-legal.md) |
 | **网页付款** | Stripe Payment Links:**不存 API key**、不调 Stripe、唯一凭据是 webhook 签名密钥。没配密钥时 webhook **拒绝所有人** | [`13-web-checkout.md`](./13-web-checkout.md) |
 | **推荐码** | 双方各加 14 天试用,上限 90 天。和等候名单共用一个码池 | [`13-web-checkout.md`](./13-web-checkout.md) |
+| **转化漏斗** | 四步自己数,**不登别人的后台**。表的形状本身保证它长不成行为日志;报表里没有任何标识符 | [`14-funnel.md`](./14-funnel.md) |
+| **商店页文案** | 名称/副标题/四套关键词/描述/15 张截图说明/3 张定制页。**每个字段的长度有测试数** | [`15-app-store-listing.md`](./15-app-store-listing.md) |
 
 **第二轮里逮到的两个**:
 
 4. **iOS 的删号页根本进不去。** `DeleteAccount` 组件一月就写好了、import 了,但**从来没被渲染过**。App Review 对「能注册的 App 必须能在应用内删号」是硬要求 —— 这一条会直接被打回。现在挂在「Your account」一节下。
-5. **两个 Stripe 事件谁先到不一定。** 结账事件带账号不带价格,订阅事件带价格不带账号,两个都带 customer。订阅先到时答 **409 让 Stripe 重试**,答 200 就等于把一笔已经付过的钱悄悄丢掉。
+5. **`pnpm r2:retention` 一直是坏的。** 根目录没声明任何 workspace 依赖，脚本 `import '@kiwi/storage'` 直接 `ERR_MODULE_NOT_FOUND` —— 这条命令在「等 Dave 的事项」里躺了一个多月。`restore.ts` 同样。
+6. **商店页文案里有两处会被 App Store Connect 拒。** 关键词里的 `receipt` 是白花的（副标题里已经有，Apple 单独索引），两张定制页的推广文案超了上限（193 和 205 / 170）。
+7. **两个 Stripe 事件谁先到不一定。** 结账事件带账号不带价格,订阅事件带价格不带账号,两个都带 customer。订阅先到时答 **409 让 Stripe 重试**,答 200 就等于把一笔已经付过的钱悄悄丢掉。
 
 **这一轮里被自己的测试逮到的三个真问题**:
 

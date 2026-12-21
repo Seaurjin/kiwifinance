@@ -1,0 +1,10 @@
+{
+  "name": "@kiwi/funnel",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The operator's view of the product: how many people got how far, and nothing about who",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

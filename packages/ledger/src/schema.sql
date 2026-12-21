@@ -359,3 +359,27 @@ CREATE TABLE IF NOT EXISTS referral_claim (
 );
 
 CREATE INDEX IF NOT EXISTS referral_claim_by_code ON referral_claim(code);
+
+-- How far each account got.
+--
+-- One row per account per step, holding a day and nothing else. That is
+-- enough to answer the only analytics question worth asking before launch —
+-- of the people who arrive, how many record something, start a trial, pay —
+-- and too little to reconstruct what anybody did.
+--
+-- The shape is the privacy property rather than a policy about it: there is
+-- no column for a property, a path, a device or a session, so this table
+-- cannot grow into a behavioural log without somebody deciding to make it
+-- one. The day rather than the timestamp, for the same reason: time to first
+-- capture is interesting in days and nothing here needs the hour.
+--
+-- It exists at all because the funnel is the one number the operator must be
+-- able to read without logging in to somebody else's dashboard.
+CREATE TABLE IF NOT EXISTS funnel_step (
+  user_id TEXT NOT NULL,
+  step    TEXT NOT NULL,
+  on_day  TEXT NOT NULL,
+  PRIMARY KEY (user_id, step)
+);
+
+CREATE INDEX IF NOT EXISTS funnel_step_by_step ON funnel_step(step, on_day);

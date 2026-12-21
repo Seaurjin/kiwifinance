@@ -479,3 +479,20 @@ create index if not exists referral_claim_by_code on referral_claim(code);
 
 alter table referral_claim enable row level security;
 alter table referral_claim force row level security;
+
+-- How far each account got; see the SQLite schema for the shape and why it is
+-- that shape. Deny-all: it is the operator's view of the product, written by
+-- the API and read by one route behind an admin secret. No client has any
+-- reason to select from it, and a client that could write to it could inflate
+-- every number the operator makes decisions on.
+create table if not exists funnel_step (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  step    text not null,
+  on_day  date not null,
+  primary key (user_id, step)
+);
+
+create index if not exists funnel_step_by_step on funnel_step(step, on_day);
+
+alter table funnel_step enable row level security;
+alter table funnel_step force row level security;

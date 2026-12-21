@@ -59,6 +59,10 @@ const tables = [...sql.matchAll(/create table if not exists (\w+)/g)].map((match
  * user_id is me" is one predicate change away from one that returns anybody's
  * code. The API hands each caller their own and nobody else's. A claim grants
  * a reward, so a client that could write one would grant itself the reward.
+ *
+ * `funnel_step` is the operator's view of the product: written by the API,
+ * read by one route behind an admin secret. A client that could write to it
+ * could inflate every number the operator makes decisions on.
  */
 const DENY_ALL = new Set([
   'waitlist',
@@ -68,6 +72,7 @@ const DENY_ALL = new Set([
   'billing_customer',
   'referral',
   'referral_claim',
+  'funnel_step',
 ]);
 
 describe('the Postgres schema', () => {
@@ -93,6 +98,7 @@ describe('the Postgres schema', () => {
         'billing_customer',
         'referral',
         'referral_claim',
+        'funnel_step',
       ]),
     );
   });

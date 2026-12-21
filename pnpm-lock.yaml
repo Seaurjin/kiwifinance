@@ -7,6 +7,16 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@kiwi/brand':
+        specifier: workspace:*
+        version: link:packages/brand
+      '@kiwi/storage':
+        specifier: workspace:*
+        version: link:packages/storage
+      '@kiwi/store':
+        specifier: workspace:*
+        version: link:packages/store
     devDependencies:
       '@types/node':
         specifier: ^22.10.2
@@ -44,6 +54,9 @@ importers:
       '@kiwi/email':
         specifier: workspace:*
         version: link:../../packages/email
+      '@kiwi/funnel':
+        specifier: workspace:*
+        version: link:../../packages/funnel
       '@kiwi/ledger':
         specifier: workspace:*
         version: link:../../packages/ledger
@@ -288,6 +301,8 @@ importers:
       '@kiwi/model-router':
         specifier: workspace:*
         version: link:../model-router
+
+  packages/funnel: {}
 
   packages/ledger:
     dependencies:

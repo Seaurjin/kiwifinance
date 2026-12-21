@@ -67,6 +67,7 @@ import {
 import { verifyStripeSignature } from '@kiwi/pricing/stripe-verify';
 import { runBackup } from '@kiwi/backup';
 import { BRAND } from '@kiwi/brand';
+import { funnelRows, median, tally, type FunnelStep } from '@kiwi/funnel';
 import {
   accountDeleted,
   senderFromEnv,
@@ -128,6 +129,7 @@ const PUBLIC_PATHS = new Set(['/health', '/api/waitlist']);
  */
 const OPERATOR_PATHS = new Set([
   '/api/admin/backup',
+  '/api/admin/funnel',
   '/api/billing/webhook',
   '/api/billing/stripe',
 ]);
@@ -285,6 +287,19 @@ export function buildServer(options: ServerOptions): FastifyInstance {
    * What is recorded is whether it went, and nothing else: an address in a
    * log is the one thing this layer must not add.
    */
+  /**
+   * Records a milestone, once per account.
+   *
+   * Called from the routes where the milestone actually happens rather than
+   * from one place that guesses: "they captured something" is true at the
+   * moment a transaction is written, and nowhere else can say so honestly.
+   *
+   * The day, not the timestamp — see the schema for why.
+   */
+  const reach = (userId: string, step: FunnelStep): void => {
+    store.markFunnelStep(userId, step, options.today());
+  };
+
   const sendMail = (message: EmailMessage, kind: string): void => {
     void mail
       .send(message)
@@ -485,6 +500,57 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   });
 
   /**
+   * The funnel, counted here rather than in somebody else's dashboard.
+   *
+   * The only analytics question worth asking before launch: of the people who
+   * arrive, how many record something, how many start a trial, how many pay.
+   * PostHog is already wired in and already strips amounts and addresses, but
+   * it is a service with a free tier and a retention window, and this is the
+   * number the operator has to be able to read without logging in anywhere.
+   *
+   * What it returns holds no identifier of any kind. Counts, shares, a median
+   * in days, and two tallies with anything below three answers folded into
+   * "other" — a free-text answer given by one person can identify them, and
+   * this report is the sort of thing that gets pasted into a message.
+   *
+   * Its own secret rather than the backup token. They are different powers:
+   * the backup token reads every row in the database, and somebody who should
+   * see conversion rates should not need that to see them.
+   */
+  app.get('/api/admin/funnel', async (request, reply) => {
+    const expected = process.env['KIWI_ADMIN_TOKEN'] ?? '';
+    if (expected === '') {
+      return reply
+        .status(503)
+        .send({ error: 'admin_not_configured', message: 'No KIWI_ADMIN_TOKEN is set.' });
+    }
+
+    const offered = bearerToken(request.headers.authorization);
+    const a = Buffer.from(offered);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      return reply.status(401).send({ error: 'auth_invalid', message: 'Not the admin token.' });
+    }
+
+    const heardFrom: Record<string, number> = {};
+    for (const row of store.onboardingAnswers('heard_from')) heardFrom[row.answer] = row.count;
+
+    return {
+      asOf: options.today(),
+      funnel: funnelRows(store.funnelCounts()),
+      daysToFirstCapture: {
+        median: median(store.daysToFirstCapture()),
+        accounts: store.daysToFirstCapture().length,
+      },
+      heardFrom: tally(heardFrom),
+      waitlist: {
+        total: store.waitlistSize(),
+        bySource: tally(store.waitlistSources()),
+      },
+    };
+  });
+
+  /**
    * A new account's first ledger.
    *
    * Nothing else in the API ever created a ledger — only the demo seed did —
@@ -572,6 +638,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
         ledgerId: request.params.ledgerId,
         categoryId,
       });
+      reach(userOf(request).id, 'first_capture');
       return reply.status(201).send({ transaction: created });
     },
   );
@@ -780,6 +847,7 @@ export function buildServer(options: ServerOptions): FastifyInstance {
    */
   app.get('/api/account', async (request) => {
     const user = userOf(request);
+    reach(user.id, 'signed_up');
     const entitlement = entitlementFor(user.id);
     const capturesUsed = store.modelCapturesThisMonth(user.id, monthKey(options.today()));
 
@@ -832,7 +900,10 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   app.post('/api/account/trial', async (request) => {
     const user = userOf(request);
     const result = store.startTrialOnce(user.id, trialEndingAt(new Date().toISOString()));
-    if (result.started) void telemetry.capture('trial_started', {}, user.id);
+    if (result.started) {
+      reach(user.id, 'trial_started');
+      void telemetry.capture('trial_started', {}, user.id);
+    }
     return { ...result, entitlement: entitlementFor(user.id) };
   });
 
@@ -990,7 +1061,9 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     }
 
     const existing = store.getSubscription(event.appUserId);
-    store.saveSubscription(event.appUserId, subscriptionFrom(event, existing));
+    const updated = subscriptionFrom(event, existing);
+    store.saveSubscription(event.appUserId, updated);
+    if (updated.plan !== 'free' && !event.isTrial) reach(event.appUserId, 'paid');
 
     // No amounts and no identifiers beyond the user's own id: telemetry never
     // sees what somebody paid.
@@ -1100,10 +1173,9 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       });
     }
 
-    store.saveSubscription(
-      userId,
-      subscriptionFromStripe(event, stripe, store.getSubscription(userId)),
-    );
+    const updated = subscriptionFromStripe(event, stripe, store.getSubscription(userId));
+    store.saveSubscription(userId, updated);
+    if (updated.plan !== 'free' && event.status !== 'trialing') reach(userId, 'paid');
 
     void telemetry.capture('subscription_changed', { type: event.type }, userId);
     return { ok: true, applied: true, type: event.type };
@@ -1170,6 +1242,10 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       );
     }
 
+    // However it began. A trial that started because somebody was invited is
+    // the same step as one that started from the paywall, and counting only
+    // the paywall would make the referral scheme look like it did nothing.
+    reach(user.id, 'trial_started');
     void telemetry.capture('referral_claimed', { days: outcome.days }, user.id);
 
     return {
@@ -1590,6 +1666,8 @@ export function buildServer(options: ServerOptions): FastifyInstance {
         status: confidence !== null && confidence < 0.8 ? 'pending_review' : 'confirmed',
       });
     });
+
+    reach(userOf(request).id, 'first_capture');
 
     // Counts and a source, never a figure: how often capture is used is a
     // product question, what was bought is not telemetry's business.

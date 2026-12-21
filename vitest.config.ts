@@ -10,11 +10,15 @@ export default defineConfig({
       '@kiwi/auth': pkg('auth'),
       '@kiwi/backup': pkg('backup'),
       // The longer specifier first: Vite matches aliases by prefix.
+      '@kiwi/brand/listing': fileURLToPath(
+        new URL('./packages/brand/src/listing.ts', import.meta.url),
+      ),
       '@kiwi/brand/scan': fileURLToPath(new URL('./packages/brand/src/scan.ts', import.meta.url)),
       '@kiwi/brand': pkg('brand'),
       '@kiwi/core': pkg('core'),
       '@kiwi/email': pkg('email'),
       '@kiwi/eval': pkg('eval'),
+      '@kiwi/funnel': pkg('funnel'),
       '@kiwi/ledger': pkg('ledger'),
       '@kiwi/mcp/route': fileURLToPath(new URL('./apps/mcp/src/route.ts', import.meta.url)),
       '@kiwi/metrics': pkg('metrics'),

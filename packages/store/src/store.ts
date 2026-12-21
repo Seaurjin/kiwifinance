@@ -1154,6 +1154,7 @@ export class LedgerStore {
     this.#db.prepare(`DELETE FROM subscription WHERE user_id = ?`).run(userId);
     this.#db.prepare(`DELETE FROM ai_usage WHERE user_id = ?`).run(userId);
     this.#db.prepare(`DELETE FROM onboarding_answer WHERE user_id = ?`).run(userId);
+    this.#db.prepare(`DELETE FROM funnel_step WHERE user_id = ?`).run(userId);
     this.#db.prepare(`DELETE FROM billing_customer WHERE user_id = ?`).run(userId);
     this.#db.prepare(`DELETE FROM referral WHERE user_id = ?`).run(userId);
     // Their own claim goes. Claims made *on* their code stay: they record
@@ -1162,6 +1163,78 @@ export class LedgerStore {
     this.#db.prepare(`DELETE FROM referral_claim WHERE user_id = ?`).run(userId);
 
     return { ledgers: ledgerIds.length, transactions, savedReports };
+  }
+
+  // -------------------------------------------------------------------------
+  // The funnel
+  //
+  // The operator's view of the product. See the schema for why it holds a day
+  // and nothing else, and @kiwi/funnel for what is done with it.
+  // -------------------------------------------------------------------------
+
+  /**
+   * Records that this account reached this step, once.
+   *
+   * The first time wins. A step is a milestone, not a counter: "they captured
+   * something" happened on the day it first happened, and overwriting it with
+   * every later capture would turn a funnel into a last-seen list, which is a
+   * different and much more intrusive thing.
+   *
+   * Returns whether this was the first time, which is what lets a caller
+   * emit a one-off event without keeping its own flag.
+   */
+  markFunnelStep(userId: string, step: string, onDay: string): boolean {
+    const result = this.#db
+      .prepare(
+        `INSERT INTO funnel_step (user_id, step, on_day) VALUES (?, ?, ?)
+         ON CONFLICT(user_id, step) DO NOTHING`,
+      )
+      .run(userId, step, onDay) as { changes?: number | bigint };
+    return Number(result.changes ?? 0) > 0;
+  }
+
+  /** How many accounts reached each step. */
+  funnelCounts(): Record<string, number> {
+    const rows = this.#db
+      .prepare(`SELECT step, COUNT(*) AS n FROM funnel_step GROUP BY step`)
+      .all() as Row[];
+
+    const counts: Record<string, number> = {};
+    for (const row of rows) counts[String(row['step'])] = Number(row['n']);
+    return counts;
+  }
+
+  /**
+   * Days between signing up and recording something, per account.
+   *
+   * Only accounts that did both. The ones that never captured anything are
+   * the funnel's business, not this number's: including them as a large value
+   * would make a drop-off look like a delay.
+   */
+  daysToFirstCapture(): number[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT julianday(c.on_day) - julianday(s.on_day) AS days
+           FROM funnel_step s
+           JOIN funnel_step c ON c.user_id = s.user_id AND c.step = 'first_capture'
+          WHERE s.step = 'signed_up'`,
+      )
+      .all() as Row[];
+    return rows.map((row) => Math.round(Number(row['days'] ?? 0)));
+  }
+
+  /** Where waitlist joins came from, by the page they were on. */
+  waitlistSources(): Record<string, number> {
+    const rows = this.#db
+      .prepare(
+        `SELECT COALESCE(source, 'unknown') AS source, COUNT(*) AS n
+           FROM waitlist GROUP BY COALESCE(source, 'unknown')`,
+      )
+      .all() as Row[];
+
+    const counts: Record<string, number> = {};
+    for (const row of rows) counts[String(row['source'])] = Number(row['n']);
+    return counts;
   }
 
   // -------------------------------------------------------------------------

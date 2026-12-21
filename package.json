@@ -18,9 +18,15 @@
     "dev:landing": "pnpm --filter @kiwi/landing dev",
     "build:landing": "pnpm --filter @kiwi/landing build",
     "r2:retention": "node --experimental-transform-types --no-warnings scripts/r2-retention.ts",
+    "listing": "node --experimental-transform-types --no-warnings scripts/listing.ts",
     "backup:restore": "node --experimental-transform-types --no-warnings scripts/restore.ts",
     "deploy:web": "pnpm build:web && npx wrangler pages deploy apps/web/dist --project-name kiwi-web",
     "deploy:landing": "pnpm build:landing && npx wrangler pages deploy apps/landing/dist --project-name kiwi-landing"
+  },
+  "dependencies": {
+    "@kiwi/brand": "workspace:*",
+    "@kiwi/storage": "workspace:*",
+    "@kiwi/store": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

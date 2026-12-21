@@ -96,6 +96,10 @@ export default defineRailway(() => {
       // rather than defaulting to open.
       REVENUECAT_WEBHOOK_SECRET: preserve(),
 
+      // Reads the funnel route. Its own secret rather than the backup token,
+      // which reads every row in the database. Unset, that route is shut.
+      KIWI_ADMIN_TOKEN: preserve(),
+
       // Web checkout. The signing secret is the only credential: Payment
       // Links need no API key, so the worst a leak allows is a forged
       // entitlement, not a charge. Unset, the webhook refuses every caller.
