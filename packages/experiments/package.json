@@ -1,0 +1,10 @@
+{
+  "name": "@kiwi/experiments",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Two questions the product cannot answer by thinking about them, asked of users a few hundred at a time",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

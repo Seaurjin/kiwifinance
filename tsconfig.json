@@ -29,6 +29,7 @@
       "@kiwi/core": ["packages/core/src/index.ts"],
       "@kiwi/email": ["packages/email/src/index.ts"],
       "@kiwi/eval": ["packages/eval/src/index.ts"],
+      "@kiwi/experiments": ["packages/experiments/src/index.ts"],
       "@kiwi/funnel": ["packages/funnel/src/index.ts"],
       "@kiwi/ledger": ["packages/ledger/src/index.ts"],
       "@kiwi/mcp/route": ["apps/mcp/src/route.ts"],

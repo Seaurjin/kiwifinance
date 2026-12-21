@@ -54,6 +54,9 @@ importers:
       '@kiwi/email':
         specifier: workspace:*
         version: link:../../packages/email
+      '@kiwi/experiments':
+        specifier: workspace:*
+        version: link:../../packages/experiments
       '@kiwi/funnel':
         specifier: workspace:*
         version: link:../../packages/funnel
@@ -301,6 +304,8 @@ importers:
       '@kiwi/model-router':
         specifier: workspace:*
         version: link:../model-router
+
+  packages/experiments: {}
 
   packages/funnel: {}
 

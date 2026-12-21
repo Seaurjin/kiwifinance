@@ -1223,6 +1223,24 @@ export class LedgerStore {
     return rows.map((row) => Math.round(Number(row['days'] ?? 0)));
   }
 
+  /**
+   * Which accounts reached a given step.
+   *
+   * Ids rather than a count, because an experiment's result is a rate inside
+   * each arm and the arm is a function of the account id — so the split has
+   * to happen where the ids are. The caller hashes them and returns counts;
+   * nothing identifying reaches the report.
+   *
+   * This is the one funnel read that returns identifiers, and it stays in
+   * the operator's route behind the admin token, like the rest of them.
+   */
+  funnelMembers(step: string): string[] {
+    const rows = this.#db
+      .prepare(`SELECT user_id FROM funnel_step WHERE step = ?`)
+      .all(step) as Row[];
+    return rows.map((row) => String(row['user_id']));
+  }
+
   /** Where waitlist joins came from, by the page they were on. */
   waitlistSources(): Record<string, number> {
     const rows = this.#db

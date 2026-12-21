@@ -129,6 +129,21 @@ export interface AccountStatus {
     /** Whether this account has already used somebody else's code. */
     readonly claimed: boolean;
   };
+  /**
+   * Which arm this account is in, per experiment, decided by the server.
+   *
+   * With no experiment running every value is the control, which is the
+   * behaviour the app had before any of this existed — so a client may read
+   * these to place a prompt, and must never read them to decide what somebody
+   * is entitled to. That is the server's answer, above.
+   */
+  readonly experiments: Readonly<Record<string, string>>;
+  /** Where the trial ask goes, and how soon it may come back once dismissed. */
+  readonly paywall: {
+    readonly showAt: 'limit' | 'first_capture';
+    readonly dismissible: true;
+    readonly remindAfterDays: number;
+  };
   /** Which `plan-cadence` pairs can be bought on the web. Empty until set up. */
   readonly webCheckout: readonly string[];
   readonly plans: readonly Plan[];

@@ -67,6 +67,20 @@ import {
 import { verifyStripeSignature } from '@kiwi/pricing/stripe-verify';
 import { runBackup } from '@kiwi/backup';
 import { BRAND } from '@kiwi/brand';
+import {
+  EXPERIMENTS,
+  NOTHING_RUNNING,
+  PAYWALL,
+  TRIAL_LENGTH,
+  isRunning,
+  paywallPolicyFor,
+  resultOf,
+  runningFromEnv,
+  trialDaysFor,
+  variantFor,
+  variantsFor,
+  type Running,
+} from '@kiwi/experiments';
 import { funnelRows, median, tally, type FunnelStep } from '@kiwi/funnel';
 import {
   accountDeleted,
@@ -209,6 +223,13 @@ export interface ServerOptions {
    * because it sells through Apple.
    */
   readonly stripe?: StripeConfig;
+  /**
+   * Which experiments are running. Defaults to whatever KIWI_EXPERIMENTS
+   * names, which is nothing: with the variable unset every account is on the
+   * control arm, which is the behaviour that shipped before any of this
+   * existed.
+   */
+  readonly experiments?: Running;
 }
 
 interface LedgerParams {
@@ -269,6 +290,15 @@ export function buildServer(options: ServerOptions): FastifyInstance {
   const stripe: StripeConfig = options.stripe ?? stripeConfigFromEnv();
   const mail: EmailSender = options.email ?? senderFromEnv();
   const siteUrl = options.siteUrl ?? process.env['KIWI_SITE_URL'] ?? `https://${BRAND.domain}`;
+  const experiments: Running = options.experiments ?? runningFromEnv();
+
+  // A name in KIWI_EXPERIMENTS that matches no experiment runs nothing. Said
+  // out loud at boot, because the failure mode otherwise is an operator who
+  // set a variable, saw no error, and reads a flat result as an answer for a
+  // fortnight.
+  for (const name of experiments.unknown) {
+    app.log.warn(`KIWI_EXPERIMENTS names "${name}", which is not an experiment. Ignoring it.`);
+  }
 
   /**
    * Send, and never let sending matter.
@@ -543,6 +573,32 @@ export function buildServer(options: ServerOptions): FastifyInstance {
         accounts: store.daysToFirstCapture().length,
       },
       heardFrom: tally(heardFrom),
+      // The experiments, as rates inside each arm, with a stopping rule that
+      // was fixed before the numbers were visible. The split happens here
+      // because it is a function of the account id, and the ids stop here:
+      // what comes back is counts.
+      experiments: EXPERIMENTS.map((experiment) => {
+        const membership = new Map<string, string>();
+        const signedUp = store.funnelMembers('signed_up');
+        for (const userId of signedUp) {
+          membership.set(userId, variantFor(experiment, userId, experiments));
+        }
+        // Each experiment is judged on the step it is trying to move: the
+        // trial length on trial-start-to-paid, the paywall on
+        // first-capture-to-trial-start. Measuring both against the same pair
+        // would report one of them on a step it cannot influence.
+        const pair =
+          experiment.id === TRIAL_LENGTH.id
+            ? (['trial_started', 'paid'] as const)
+            : (['first_capture', 'trial_started'] as const);
+        return resultOf({
+          experiment,
+          running: isRunning(experiments, experiment),
+          membership,
+          reached: new Set(store.funnelMembers(pair[0])),
+          converted: new Set(store.funnelMembers(pair[1])),
+        });
+      }),
       waitlist: {
         total: store.waitlistSize(),
         bySource: tally(store.waitlistSources()),
@@ -880,6 +936,14 @@ export function buildServer(options: ServerOptions): FastifyInstance {
         maxDays: REFERRAL_MAX_DAYS,
         claimed: store.referralClaimedBy(user.id) !== null,
       },
+      // Which arm this account is in, for every experiment, running or not.
+      // The client reads it rather than deciding for itself: two clients
+      // splitting the same population two ways is a result nobody can read.
+      experiments: variantsFor(user.id, experiments),
+      // Where the ask goes and how soon it may come back. Derived from the
+      // paywall arm here so neither app hard-codes a number that the other
+      // one gets different.
+      paywall: paywallPolicyFor(variantFor(PAYWALL, user.id, experiments)),
       // Which plans can be bought on the web at all. Empty until Payment
       // Links are configured, and the app reads it rather than guessing.
       webCheckout: webPlansAvailable(stripe),
@@ -899,12 +963,16 @@ export function buildServer(options: ServerOptions): FastifyInstance {
    */
   app.post('/api/account/trial', async (request) => {
     const user = userOf(request);
-    const result = store.startTrialOnce(user.id, trialEndingAt(new Date().toISOString()));
+    // The length is read once, here, and stored as a date. Turning the
+    // trial-length experiment on tomorrow cannot shorten a trial running
+    // today, and turning it off cannot lengthen one.
+    const days = trialDaysFor(variantFor(TRIAL_LENGTH, user.id, experiments));
+    const result = store.startTrialOnce(user.id, trialEndingAt(new Date().toISOString(), days));
     if (result.started) {
       reach(user.id, 'trial_started');
       void telemetry.capture('trial_started', {}, user.id);
     }
-    return { ...result, entitlement: entitlementFor(user.id) };
+    return { ...result, trialDays: days, entitlement: entitlementFor(user.id) };
   });
 
   /**

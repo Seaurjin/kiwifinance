@@ -18,6 +18,7 @@ export default defineConfig({
       '@kiwi/core': pkg('core'),
       '@kiwi/email': pkg('email'),
       '@kiwi/eval': pkg('eval'),
+      '@kiwi/experiments': pkg('experiments'),
       '@kiwi/funnel': pkg('funnel'),
       '@kiwi/ledger': pkg('ledger'),
       '@kiwi/mcp/route': fileURLToPath(new URL('./apps/mcp/src/route.ts', import.meta.url)),

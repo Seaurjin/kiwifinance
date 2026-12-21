@@ -150,11 +150,25 @@ export function entitlementOf(subscription: Subscription, nowIso: string): Entit
   };
 }
 
-/** The moment a trial started now would end. */
-export function trialEndingAt(startedAtIso: string): string {
+/**
+ * The moment a trial started now would end.
+ *
+ * `days` exists for the trial-length experiment, which hands a different
+ * number to some accounts. It is applied *here*, once, at the moment the
+ * trial starts, and the result is stored as a date — so turning that
+ * experiment on tomorrow cannot shorten a trial running today, and turning it
+ * off cannot lengthen one. A variant may change what we offer; it may never
+ * change what somebody already has.
+ *
+ * A number that is not a positive, finite day count falls back to the
+ * standard fourteen rather than throwing. A misconfigured flag should cost an
+ * experiment, not a sign-up.
+ */
+export function trialEndingAt(startedAtIso: string, days: number = TRIAL_DAYS): string {
   const start = Date.parse(startedAtIso);
   if (Number.isNaN(start)) throw new Error(`Not a date: ${startedAtIso}`);
-  return new Date(start + TRIAL_DAYS * 86_400_000).toISOString();
+  const length = Number.isFinite(days) && days > 0 ? Math.floor(days) : TRIAL_DAYS;
+  return new Date(start + length * 86_400_000).toISOString();
 }
 
 export interface Allowance {

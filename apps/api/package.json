@@ -16,6 +16,7 @@
     "@kiwi/ledger": "workspace:*",
     "@kiwi/mcp": "workspace:*",
     "@kiwi/email": "workspace:*",
+    "@kiwi/experiments": "workspace:*",
     "@kiwi/funnel": "workspace:*",
     "@kiwi/metrics": "workspace:*",
     "@kiwi/model-router": "workspace:*",

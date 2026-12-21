@@ -100,6 +100,11 @@ export default defineRailway(() => {
       // which reads every row in the database. Unset, that route is shut.
       KIWI_ADMIN_TOKEN: preserve(),
 
+      // Which A/B experiments are running: 'trial_length', 'paywall', or
+      // both, comma-separated. Unset puts every account on the control arm,
+      // which is the product as it shipped.
+      KIWI_EXPERIMENTS: preserve(),
+
       // Web checkout. The signing secret is the only credential: Payment
       // Links need no API key, so the worst a leak allows is a forged
       // entitlement, not a charge. Unset, the webhook refuses every caller.
