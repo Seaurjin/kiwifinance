@@ -6,6 +6,39 @@
 
 ---
 
+## 0a. 你现在的实际状态（2026-12-21 读的）
+
+`kiwi-finance` 项目 → `production` 环境 → **`app`** 服务（只有这一个）。
+
+**已经设好的（跟 Kiwi 有关的那些）：**
+
+`AI_MONTHLY_BUDGET_USD`、`AI_USER_DAILY_CALLS`、`KIWI_DB`、`KIWI_DEFAULT_CURRENCY`、`KIWI_WITH_MCP`、`NODE_ENV`、`R2_RETENTION_DAYS`、`SERVICE`、`SUPABASE_URL`
+
+**还空着的，按该填的顺序：**
+
+| 变量 | 不填会怎样 | 在这份文档的第几节 |
+|---|---|---|
+| `KIWI_SITE_URL` | 邮件里每条链接都指向一个还没指过来的域名 | §1 |
+| `EMAIL_API_KEY` + `EMAIL_FROM` | 一封信都不发（会如实说明，不假装） | §2 |
+| `KIWI_ADMIN_TOKEN` | 漏斗路由 503，你看不到转化数据 | §3 |
+| `STRIPE_WEBHOOK_SECRET` + `STRIPE_LINK_*`×4 + `STRIPE_PRICE_*`×4 | 网页卖不了东西；webhook **拒绝所有调用者** | §4 |
+| `REVENUECAT_WEBHOOK_SECRET` | iPhone 内购的回调拒绝所有调用者 | §5 |
+| `KIWI_EXPERIMENTS` | 所有账号都在 control 臂 —— **这是正确的默认值**，先别填 | [`17-experiments.md`](./17-experiments.md) |
+
+**另外注意：R2 的四个凭据一个都没设**（`R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`）—— 只设了 `R2_RETENTION_DAYS=30`，而保留天数在没有存储桶的时候管不着任何东西。
+
+这**不是 bug**：NFR-S-04 要的就是「不上传也能识别」是**默认**而不是一个选项，所以小票图片默认哪儿都不存。但这也意味着：
+
+- 小票原图不留 —— 识别完就没了，用户想回看原图是看不到的
+- `pnpm r2:retention` 和 `scripts/restore.ts` 没有桶可操作
+- **异地备份没有落点** —— 备份路由能跑，但 `VACUUM INTO` 出来的快照只待在 Railway 的卷上。卷没了就都没了
+
+要开的话四个一起填，缺一个等于没填。
+
+**一个好消息：** 服务**起得来**。只设了 `SUPABASE_URL` 没设 `SUPABASE_JWT_SECRET` 是可以的 —— 那是给 HS256 老项目用的，新项目走 JWKS，有 URL 就够。`createVerifier()` 只在**两个都没有**且 `NODE_ENV=production` 时才在启动时抛错（故意的：生产绝不能静默回落到本地开发 token）。
+
+---
+
 ## 0. 先确认你在跟哪个服务说话
 
 Railway → `kiwi-finance` 项目 → `app` 服务 → **Variables** 标签页。
