@@ -15,6 +15,13 @@ import {
   TRIAL_DAYS,
   entitlementOf,
   extendTrial,
+  GIVE_A_MONTH_DAYS,
+  GIVE_A_MONTH_MAX_DAYS,
+  NO_CREDIT,
+  creditBalance,
+  creditToSpend,
+  giveAMonthDaysEarned,
+  judgePaidReferral,
   judgeReferral,
   referralDaysEarned,
   referralStillPays,
@@ -144,5 +151,139 @@ describe('judgeReferral', () => {
       expect(outcome.days).toBe(0);
       expect(outcome.referrerDays).toBe(0);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The second reward: a month when the friend actually pays
+// ---------------------------------------------------------------------------
+
+describe('giveAMonthDaysEarned', () => {
+  it('is thirty days a paying friend', () => {
+    expect(giveAMonthDaysEarned(0)).toBe(0);
+    expect(giveAMonthDaysEarned(1)).toBe(GIVE_A_MONTH_DAYS);
+    expect(giveAMonthDaysEarned(3)).toBe(3 * GIVE_A_MONTH_DAYS);
+  });
+
+  it('stops at twelve months however many friends pay', () => {
+    expect(giveAMonthDaysEarned(12)).toBe(GIVE_A_MONTH_MAX_DAYS);
+    expect(giveAMonthDaysEarned(500)).toBe(GIVE_A_MONTH_MAX_DAYS);
+  });
+
+  it('treats a negative count as none rather than as a debt', () => {
+    expect(giveAMonthDaysEarned(-4)).toBe(0);
+  });
+
+  it('is a flat thirty rather than a calendar month', () => {
+    // "A month" meaning 28 days in February costs more in support replies
+    // than the three days are worth.
+    expect(GIVE_A_MONTH_DAYS).toBe(30);
+  });
+});
+
+describe('judgePaidReferral', () => {
+  const base = {
+    payer: 'sam',
+    referrer: 'dave',
+    alreadyPaidOut: false,
+    referrerDaysSoFar: 0,
+  };
+
+  it('grants a month when a referred friend pays', () => {
+    expect(judgePaidReferral(base)).toEqual({ ok: true, days: GIVE_A_MONTH_DAYS });
+  });
+
+  it('grants nothing when nobody referred them', () => {
+    expect(judgePaidReferral({ ...base, referrer: null })).toMatchObject({
+      ok: false,
+      days: 0,
+      why: 'no-referrer',
+    });
+  });
+
+  it('grants nothing for paying on your own code', () => {
+    expect(judgePaidReferral({ ...base, referrer: 'sam' })).toMatchObject({
+      ok: false,
+      days: 0,
+      why: 'your-own-code',
+    });
+  });
+
+  it('grants nothing twice for the same payer', () => {
+    expect(judgePaidReferral({ ...base, alreadyPaidOut: true })).toMatchObject({
+      ok: false,
+      days: 0,
+      why: 'already-paid-out',
+    });
+  });
+
+  it('grants nothing past the cap', () => {
+    expect(
+      judgePaidReferral({ ...base, referrerDaysSoFar: GIVE_A_MONTH_MAX_DAYS }),
+    ).toMatchObject({ ok: false, days: 0, why: 'at-the-cap' });
+  });
+
+  it('never overshoots the cap on the grant that straddles it', () => {
+    const outcome = judgePaidReferral({
+      ...base,
+      referrerDaysSoFar: GIVE_A_MONTH_MAX_DAYS - 10,
+    });
+    expect(outcome).toEqual({ ok: true, days: 10 });
+  });
+});
+
+describe('held credit', () => {
+  const paying = {
+    plan: 'plus' as const,
+    expiresAt: '2027-01-20T00:00:00.000Z',
+    trialEndsAt: null,
+  };
+  const nowIso = '2026-12-21T00:00:00.000Z';
+
+  it('is granted minus spent, never negative', () => {
+    expect(creditBalance({ granted: 60, spent: 30 })).toBe(30);
+    expect(creditBalance(NO_CREDIT)).toBe(0);
+    expect(creditBalance({ granted: 10, spent: 99 })).toBe(0);
+  });
+
+  it('holds days while a subscription is covering the account', () => {
+    expect(
+      creditToSpend({ credit: { granted: 30, spent: 0 }, subscription: paying, nowIso }),
+    ).toBe(0);
+  });
+
+  it('holds them through the store grace period too', () => {
+    // A card being retried is not a lapse, and spending the gift there would
+    // burn it on days the subscription still covers.
+    const retrying = { ...paying, expiresAt: '2026-12-01T00:00:00.000Z', inGracePeriod: true };
+    expect(
+      creditToSpend({ credit: { granted: 30, spent: 0 }, subscription: retrying, nowIso }),
+    ).toBe(0);
+  });
+
+  it('spends the whole balance the moment nothing is covering the account', () => {
+    expect(
+      creditToSpend({ credit: { granted: 90, spent: 30 }, subscription: NO_SUBSCRIPTION, nowIso }),
+    ).toBe(60);
+  });
+
+  it('spends them once a paid plan has lapsed', () => {
+    const lapsed = { ...paying, expiresAt: '2026-11-01T00:00:00.000Z' };
+    expect(
+      creditToSpend({ credit: { granted: 30, spent: 0 }, subscription: lapsed, nowIso }),
+    ).toBe(30);
+  });
+
+  it('spends nothing when there is nothing to spend', () => {
+    expect(creditToSpend({ credit: NO_CREDIT, subscription: NO_SUBSCRIPTION, nowIso })).toBe(0);
+  });
+
+  it('turns into trial time that starts from today, not from a lapse in the past', () => {
+    const lapsed = { ...paying, expiresAt: '2026-11-01T00:00:00.000Z' };
+    const days = creditToSpend({ credit: { granted: 30, spent: 0 }, subscription: lapsed, nowIso });
+    const after = extendTrial(lapsed, days, nowIso);
+    expect(after.trialEndsAt).toBe('2027-01-20T00:00:00.000Z');
+    expect(entitlementOf(after, nowIso).onTrial).toBe(true);
+    expect(entitlementOf(after, nowIso).trialDaysLeft).toBe(30);
   });
 });

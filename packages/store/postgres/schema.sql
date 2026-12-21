@@ -480,6 +480,35 @@ create index if not exists referral_claim_by_code on referral_claim(code);
 alter table referral_claim enable row level security;
 alter table referral_claim force row level security;
 
+-- A month earned because somebody brought a paying customer; see the SQLite
+-- schema. The primary key is the payer, which is what makes "pay out once" a
+-- property of the schema rather than of a check a redelivered webhook can
+-- slip past. Deny-all: this row is granted access, and a client that could
+-- write it could grant itself a year.
+create table if not exists referral_payout (
+  payer_user_id    uuid primary key references auth.users(id) on delete cascade,
+  referrer_user_id uuid not null references auth.users(id) on delete cascade,
+  days             integer not null,
+  at               timestamptz not null default now()
+);
+
+create index if not exists referral_payout_referrer on referral_payout(referrer_user_id);
+
+alter table referral_payout enable row level security;
+alter table referral_payout force row level security;
+
+-- Days of Plus granted by Kiwi and not yet spent; see the SQLite schema for
+-- why they are held rather than applied. Deny-all, for the same reason: it is
+-- an entitlement, and the server is the only thing that may write one.
+create table if not exists referral_credit (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  granted integer not null default 0,
+  spent   integer not null default 0
+);
+
+alter table referral_credit enable row level security;
+alter table referral_credit force row level security;
+
 -- How far each account got; see the SQLite schema for the shape and why it is
 -- that shape. Deny-all: it is the operator's view of the product, written by
 -- the API and read by one route behind an admin secret. No client has any

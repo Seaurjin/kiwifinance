@@ -63,6 +63,11 @@ const tables = [...sql.matchAll(/create table if not exists (\w+)/g)].map((match
  * `funnel_step` is the operator's view of the product: written by the API,
  * read by one route behind an admin secret. A client that could write to it
  * could inflate every number the operator makes decisions on.
+ *
+ * `referral_payout` and `referral_credit` are the last two, and they are the
+ * clearest case in the file: one records that a reward has been granted and
+ * the other *is* the reward, in days. A client that could insert into either
+ * could grant itself a year of Plus without paying for it.
  */
 const DENY_ALL = new Set([
   'waitlist',
@@ -72,6 +77,8 @@ const DENY_ALL = new Set([
   'billing_customer',
   'referral',
   'referral_claim',
+  'referral_payout',
+  'referral_credit',
   'funnel_step',
 ]);
 
@@ -98,6 +105,8 @@ describe('the Postgres schema', () => {
         'billing_customer',
         'referral',
         'referral_claim',
+        'referral_payout',
+        'referral_credit',
         'funnel_step',
       ]),
     );

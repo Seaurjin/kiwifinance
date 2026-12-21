@@ -1161,6 +1161,15 @@ export class LedgerStore {
     // that somebody else earned a reward, which is not this person's row to
     // take with them, and the code is inert once the referral row is gone.
     this.#db.prepare(`DELETE FROM referral_claim WHERE user_id = ?`).run(userId);
+    // Their unspent credit goes with them. It is an entitlement, not a
+    // record of somebody else's act, and a balance left behind would be
+    // granted to whoever a recycled id belongs to next.
+    this.#db.prepare(`DELETE FROM referral_credit WHERE user_id = ?`).run(userId);
+    // Payouts earned *by* them go, for the same reason as their credit. The
+    // row recording that *their* payment earned somebody else a month stays:
+    // that reward has already been granted to another account, and deleting
+    // the row that says so would let a redelivered webhook grant it twice.
+    this.#db.prepare(`DELETE FROM referral_payout WHERE referrer_user_id = ?`).run(userId);
 
     return { ledgers: ledgerIds.length, transactions, savedReports };
   }
@@ -1345,6 +1354,73 @@ export class LedgerStore {
       )
       .run(userId, code, this.#now()) as { changes?: number | bigint };
     return Number(result.changes ?? 0) > 0;
+  }
+
+  /**
+   * Records that this payer's referrer has been paid out, once, ever.
+   *
+   * Returns false when the row was already there. That is the whole of the
+   * idempotency guarantee for the give-a-month reward, and it is deliberately
+   * a primary key rather than a check in the route: processors redeliver
+   * webhooks, they redeliver them out of order, and they redeliver them days
+   * later. A conditional in a handler is something a retry gets past; a
+   * primary key is not.
+   */
+  recordReferralPayout(payerId: string, referrerId: string, days: number): boolean {
+    const result = this.#db
+      .prepare(
+        `INSERT INTO referral_payout (payer_user_id, referrer_user_id, days, at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(payer_user_id) DO NOTHING`,
+      )
+      .run(payerId, referrerId, days, this.#now()) as { changes?: number | bigint };
+    return Number(result.changes ?? 0) > 0;
+  }
+
+  /** How many referred friends of this account went on to pay. */
+  countReferralPayouts(referrerId: string): number {
+    const row = this.#db
+      .prepare(`SELECT COUNT(*) AS n FROM referral_payout WHERE referrer_user_id = ?`)
+      .get(referrerId) as Row | undefined;
+    return Number(row?.['n'] ?? 0);
+  }
+
+  /** Days granted to this account, and how many have been spent. */
+  referralCredit(userId: string): { granted: number; spent: number } {
+    const row = this.#db
+      .prepare(`SELECT granted, spent FROM referral_credit WHERE user_id = ?`)
+      .get(userId) as Row | undefined;
+    return {
+      granted: Number(row?.['granted'] ?? 0),
+      spent: Number(row?.['spent'] ?? 0),
+    };
+  }
+
+  /** Adds to what has been granted. Returns the balance afterwards. */
+  grantReferralCredit(userId: string, days: number): number {
+    this.#db
+      .prepare(
+        `INSERT INTO referral_credit (user_id, granted, spent) VALUES (?, ?, 0)
+         ON CONFLICT(user_id) DO UPDATE SET granted = granted + excluded.granted`,
+      )
+      .run(userId, days);
+    const credit = this.referralCredit(userId);
+    return Math.max(0, credit.granted - credit.spent);
+  }
+
+  /**
+   * Marks held days as spent.
+   *
+   * `spent` only ever rises, and never past `granted` — so a double call,
+   * which is what a crash between this and the trial extension would produce,
+   * cannot take the balance negative or hand out the same days twice.
+   */
+  spendReferralCredit(userId: string, days: number): void {
+    this.#db
+      .prepare(
+        `UPDATE referral_credit SET spent = MIN(granted, spent + ?) WHERE user_id = ?`,
+      )
+      .run(days, userId);
   }
 
   // -------------------------------------------------------------------------

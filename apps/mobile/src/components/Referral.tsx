@@ -51,7 +51,8 @@ export function Referral({
       <Text style={[typeScale.section, { color: theme.ink }]}>INVITE SOMEONE</Text>
 
       <Text style={[typeScale.meta, { color: theme.ink2, marginTop: 8 }]}>
-        You both get {referral.days} days added to your trial.
+        You both get {referral.days} days added to your trial. If they go on to subscribe, you
+        get another {referral.monthDays} days of Plus.
       </Text>
 
       <Text style={[typeScale.title, { color: theme.ink, marginTop: 10, letterSpacing: 2 }]}>
@@ -69,6 +70,25 @@ export function Referral({
       >
         <Text style={[typeScale.meta, { color: theme.ink }]}>Share my code</Text>
       </Pressable>
+
+      {referral.payingFriends > 0 && (
+        <Text style={[typeScale.meta, { color: theme.ink2, marginTop: 12 }]}>
+          {referral.payingFriends} of them subscribed — {referral.payingFriends * referral.monthDays}{' '}
+          more days of Plus.
+        </Text>
+      )}
+
+      {/*
+        Days we owe but have not applied, which happens when a month is earned
+        while this account is itself subscribed. An unexplained zero where
+        somebody expected a reward reads as "we gave you nothing".
+      */}
+      {referral.heldDays > 0 && (
+        <Text style={[typeScale.meta, { color: theme.ink2, marginTop: 12 }]}>
+          {referral.heldDays} days of Plus are waiting. They start the day your subscription ends,
+          so none of them go to waste.
+        </Text>
+      )}
 
       {referral.claims > 0 && (
         <Text style={[typeScale.meta, { color: theme.ink2, marginTop: 12 }]}>

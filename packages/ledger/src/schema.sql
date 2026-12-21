@@ -360,6 +360,40 @@ CREATE TABLE IF NOT EXISTS referral_claim (
 
 CREATE INDEX IF NOT EXISTS referral_claim_by_code ON referral_claim(code);
 
+-- A month earned because somebody brought a paying customer.
+--
+-- One row per *payer*, ever: the primary key is the friend who paid, which is
+-- what makes "pay out once" a property of the schema rather than of a check
+-- that a redelivered webhook can slip past. Processors retry, and they retry
+-- the event rather than the decision.
+--
+-- The referrer is stored as an id and not a code: unlike a sign-up claim,
+-- this row is a record of something granted, and it has to say to whom.
+CREATE TABLE IF NOT EXISTS referral_payout (
+  payer_user_id    TEXT PRIMARY KEY,
+  referrer_user_id TEXT NOT NULL,
+  days             INTEGER NOT NULL,
+  at               TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS referral_payout_referrer ON referral_payout(referrer_user_id);
+
+-- Days of Plus granted by Kiwi and not yet spent.
+--
+-- Held rather than applied immediately, because a referrer who is themselves
+-- paying would otherwise watch the gift expire in calendar time underneath a
+-- subscription that already covers everything it grants. The balance is spent
+-- the moment the account is no longer covered.
+--
+-- Two integers rather than a running balance: a balance that is written on
+-- every read is a number that cannot be audited after the fact, and "granted
+-- 60, spent 30" answers a support question that "30" does not.
+CREATE TABLE IF NOT EXISTS referral_credit (
+  user_id TEXT PRIMARY KEY,
+  granted INTEGER NOT NULL DEFAULT 0,
+  spent   INTEGER NOT NULL DEFAULT 0
+);
+
 -- How far each account got.
 --
 -- One row per account per step, holding a day and nothing else. That is

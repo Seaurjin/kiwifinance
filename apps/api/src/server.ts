@@ -46,7 +46,13 @@ import {
   TRIAL_GRANTS,
   checkoutUrl,
   extendTrial,
+  GIVE_A_MONTH_DAYS,
+  GIVE_A_MONTH_MAX_DAYS,
+  creditBalance,
+  creditToSpend,
+  giveAMonthDaysEarned,
   isMeaningful,
+  judgePaidReferral,
   isMeaningfulStripeEvent,
   judgeReferral,
   parseStripeEvent,
@@ -430,8 +436,110 @@ export function buildServer(options: ServerOptions): FastifyInstance {
    * public HTTP surface with an MCP server on it, and Pro exists so that
    * people call it directly.
    */
+  /**
+   * The plan in force, after spending any held referral credit that is now
+   * worth spending.
+   *
+   * Credit earned by a referrer who was paying at the time is *held* rather
+   * than applied, because trial days running underneath a live subscription
+   * expire in calendar time while the subscription covers everything they
+   * grant — the gift would evaporate unseen. So it is spent here, at the
+   * first read after the subscription stops covering them.
+   *
+   * This is a read that writes, which is not free: it is bounded (the
+   * balance only ever falls), idempotent (`spent` never passes `granted`),
+   * and the alternative is a scheduled job whose failure mode is a reward
+   * nobody was told had not arrived.
+   */
   function entitlementFor(userId: string): Entitlement {
-    return entitlementOf(options.store.getSubscription(userId), new Date().toISOString());
+    const nowIso = new Date().toISOString();
+    const subscription = options.store.getSubscription(userId);
+
+    const spend = creditToSpend({
+      credit: options.store.referralCredit(userId),
+      subscription,
+      nowIso,
+    });
+    if (spend > 0) {
+      options.store.saveSubscription(userId, extendTrial(subscription, spend, nowIso));
+      options.store.spendReferralCredit(userId, spend);
+      void telemetry.capture('referral_credit_spent', { days: spend }, userId);
+      return entitlementOf(options.store.getSubscription(userId), nowIso);
+    }
+
+    return entitlementOf(subscription, nowIso);
+  }
+
+  /**
+   * A month to whoever brought somebody who has now paid.
+   *
+   * Called from both webhooks, on the event that first says a real payment
+   * happened. Everything that makes this safe is in the database rather than
+   * here: `recordReferralPayout` has the payer as its primary key, so a
+   * redelivered event — which both processors will send, out of order and
+   * days late — finds the row already there and grants nothing.
+   *
+   * Granted as held days rather than applied straight to the trial, because
+   * the referrer is quite likely paying too; `entitlementFor` spends them at
+   * the first moment they are worth anything.
+   */
+  /**
+   * Grants somebody days of Plus, applied or held as their state requires.
+   *
+   * Trial days handed to an account that a paid subscription is currently
+   * covering expire in calendar time behind it, because the subscription
+   * grants everything the trial would — so the reward evaporates and the only
+   * sign is a message months later asking where it went. Whenever the
+   * recipient is covered, the days are held instead, and `entitlementFor`
+   * spends them at the first read after the cover stops.
+   *
+   * Returns whether the days were spent now or put aside, which is the
+   * difference between two true sentences the API has to choose between.
+   */
+  function grantDays(userId: string, days: number): 'applied' | 'held' {
+    if (days <= 0) return 'applied';
+
+    const nowIso = new Date().toISOString();
+    const subscription = store.getSubscription(userId);
+    const spendable = creditToSpend({
+      credit: { granted: days, spent: 0 },
+      subscription,
+      nowIso,
+    });
+
+    if (spendable === 0) {
+      store.grantReferralCredit(userId, days);
+      return 'held';
+    }
+
+    store.saveSubscription(userId, extendTrial(subscription, days, nowIso));
+    return 'applied';
+  }
+
+  function payReferrerFor(payerId: string): void {
+    const code = store.referralClaimedBy(payerId);
+    const referrer = code === null ? null : store.userForReferralCode(code);
+
+    const verdict = judgePaidReferral({
+      payer: payerId,
+      referrer,
+      // Checked here only so the telemetry says why nothing was granted. The
+      // insert below is what actually prevents a second payout.
+      alreadyPaidOut: false,
+      referrerDaysSoFar: giveAMonthDaysEarned(
+        referrer === null ? 0 : store.countReferralPayouts(referrer),
+      ),
+    });
+    if (!verdict.ok || referrer === null) {
+      if (verdict.why === 'at-the-cap') {
+        void telemetry.capture('referral_month_capped', {}, referrer ?? undefined);
+      }
+      return;
+    }
+
+    if (!store.recordReferralPayout(payerId, referrer, verdict.days)) return;
+    const how = grantDays(referrer, verdict.days);
+    void telemetry.capture('referral_month_granted', { days: verdict.days, how }, referrer);
   }
 
   /**
@@ -935,6 +1043,16 @@ export function buildServer(options: ServerOptions): FastifyInstance {
         days: REFERRAL_DAYS,
         maxDays: REFERRAL_MAX_DAYS,
         claimed: store.referralClaimedBy(user.id) !== null,
+        // The second reward: a month of Plus for each referred friend who
+        // goes on to pay.
+        payingFriends: store.countReferralPayouts(user.id),
+        monthDays: GIVE_A_MONTH_DAYS,
+        monthMaxDays: GIVE_A_MONTH_MAX_DAYS,
+        // Granted, and not yet turned into trial time — which is what a
+        // month earned while the referrer is themselves paying looks like.
+        // Shown, because a balance a person cannot see is a reward they will
+        // assume never arrived and will write in about.
+        heldDays: creditBalance(store.referralCredit(user.id)),
       },
       // Which arm this account is in, for every experiment, running or not.
       // The client reads it rather than deciding for itself: two clients
@@ -1131,7 +1249,10 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     const existing = store.getSubscription(event.appUserId);
     const updated = subscriptionFrom(event, existing);
     store.saveSubscription(event.appUserId, updated);
-    if (updated.plan !== 'free' && !event.isTrial) reach(event.appUserId, 'paid');
+    if (updated.plan !== 'free' && !event.isTrial) {
+      reach(event.appUserId, 'paid');
+      payReferrerFor(event.appUserId);
+    }
 
     // No amounts and no identifiers beyond the user's own id: telemetry never
     // sees what somebody paid.
@@ -1243,7 +1364,10 @@ export function buildServer(options: ServerOptions): FastifyInstance {
 
     const updated = subscriptionFromStripe(event, stripe, store.getSubscription(userId));
     store.saveSubscription(userId, updated);
-    if (updated.plan !== 'free' && event.status !== 'trialing') reach(userId, 'paid');
+    if (updated.plan !== 'free' && event.status !== 'trialing') {
+      reach(userId, 'paid');
+      payReferrerFor(userId);
+    }
 
     void telemetry.capture('subscription_changed', { type: event.type }, userId);
     return { ok: true, applied: true, type: event.type };
@@ -1297,17 +1421,14 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       });
     }
 
-    const now = new Date().toISOString();
-    store.saveSubscription(
-      user.id,
-      extendTrial(store.getSubscription(user.id), outcome.days, now),
-    );
-
+    // Both sides through the same helper, which holds the days rather than
+    // applying them when the recipient is already subscribed. That matters
+    // most for the referrer: somebody paying for Plus who invites a friend
+    // was, before this, handed trial days that expired unnoticed underneath
+    // the subscription they were paying for.
+    const applied = grantDays(user.id, outcome.days);
     if (outcome.referrerDays > 0 && referrer !== null) {
-      store.saveSubscription(
-        referrer,
-        extendTrial(store.getSubscription(referrer), outcome.referrerDays, now),
-      );
+      grantDays(referrer, outcome.referrerDays);
     }
 
     // However it began. A trial that started because somebody was invited is
@@ -1319,7 +1440,11 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     return {
       ok: true,
       days: outcome.days,
-      message: `${outcome.days} days of ${planById(TRIAL_GRANTS).name} added to your trial.`,
+      held: applied === 'held',
+      message:
+        applied === 'held'
+          ? `${outcome.days} days of ${planById(TRIAL_GRANTS).name} are yours — they start when your subscription ends, so none of them go to waste.`
+          : `${outcome.days} days of ${planById(TRIAL_GRANTS).name} added to your trial.`,
     };
   });
 

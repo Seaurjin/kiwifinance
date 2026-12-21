@@ -64,6 +64,125 @@ export function extendTrial(
   return { ...subscription, trialEndsAt: addDays(from, days) };
 }
 
+// ---------------------------------------------------------------------------
+// The second reward: a month when the friend actually pays
+// ---------------------------------------------------------------------------
+
+/**
+ * A month of Plus, to the referrer, when the person they brought pays.
+ *
+ * Thirty days rather than "one billing cycle", because Kiwi holds no API key
+ * that can move money (see docs/13-web-checkout.md) and therefore cannot skip
+ * a cycle at the processor, issue a coupon, or refund anything. What it can
+ * do honestly is grant the thing it owns: access. So the reward is days of
+ * Plus, granted by us, and the wording everywhere says exactly that.
+ *
+ * Thirty is a flat number and not a calendar month on purpose. "A month"
+ * meaning 28 days in February is the kind of small dishonesty that costs more
+ * in support replies than the three days are worth.
+ */
+export const GIVE_A_MONTH_DAYS = 30;
+
+/**
+ * The most this can grant one account, in days. Twelve months.
+ *
+ * Unlike the sign-up cap, this one is not really an anti-abuse measure: to
+ * farm it you would have to *pay* for each account you referred, which costs
+ * more than the month it earns. It is here because an unbounded grant driven
+ * by an inbound webhook is an invitation, and because a number a webhook can
+ * raise without limit is a number nobody is watching.
+ *
+ * Somebody who brings twelve paying customers has earned far more than this,
+ * and at that point the right answer is a conversation rather than a counter.
+ */
+export const GIVE_A_MONTH_MAX_DAYS = 360;
+
+/** Days earned from referred friends who went on to pay. */
+export function giveAMonthDaysEarned(payingFriends: number): number {
+  return Math.min(Math.max(payingFriends, 0) * GIVE_A_MONTH_DAYS, GIVE_A_MONTH_MAX_DAYS);
+}
+
+export interface PaidReferralOutcome {
+  readonly ok: boolean;
+  /** Days granted to the referrer. Zero when refused or at the cap. */
+  readonly days: number;
+  readonly why?: 'no-referrer' | 'your-own-code' | 'already-paid-out' | 'at-the-cap';
+}
+
+/**
+ * Whether a friend's first payment earns their referrer a month.
+ *
+ * Pure. The route does the lookups and the writes; the one idempotency
+ * guarantee that matters — once per *friend*, however many times a processor
+ * redelivers the event — belongs in the database, as a primary key, not here.
+ */
+export function judgePaidReferral(input: {
+  readonly payer: string;
+  readonly referrer: string | null;
+  readonly alreadyPaidOut: boolean;
+  readonly referrerDaysSoFar: number;
+}): PaidReferralOutcome {
+  if (input.referrer === null) return { ok: false, days: 0, why: 'no-referrer' };
+  if (input.referrer === input.payer) return { ok: false, days: 0, why: 'your-own-code' };
+  if (input.alreadyPaidOut) return { ok: false, days: 0, why: 'already-paid-out' };
+  if (input.referrerDaysSoFar >= GIVE_A_MONTH_MAX_DAYS) {
+    return { ok: false, days: 0, why: 'at-the-cap' };
+  }
+
+  // Never overshoot the cap, even when the last grant straddles it.
+  const room = GIVE_A_MONTH_MAX_DAYS - input.referrerDaysSoFar;
+  return { ok: true, days: Math.min(GIVE_A_MONTH_DAYS, room) };
+}
+
+/**
+ * A granted month that has not been used yet.
+ *
+ * Granted days cannot simply be added to the referrer's trial the moment they
+ * are earned, because the referrer may be *paying* — and a trial that runs
+ * underneath a live subscription expires in calendar time while the
+ * subscription covers it, which would mean the reward silently evaporated.
+ * So a grant to a paying account is **held**, and spent the moment the
+ * account is no longer covered.
+ */
+export interface Credit {
+  /** Days ever granted. */
+  readonly granted: number;
+  /** Days already turned into trial time. */
+  readonly spent: number;
+}
+
+export const NO_CREDIT: Credit = { granted: 0, spent: 0 };
+
+export function creditBalance(credit: Credit): number {
+  return Math.max(0, credit.granted - credit.spent);
+}
+
+/**
+ * How many held days to spend right now, if any.
+ *
+ * Spend only when a paid subscription is not currently covering the account
+ * — otherwise the days would run down behind a subscription that already
+ * grants everything they buy. Spend the whole balance at once rather than a
+ * month at a time: a person with ninety held days should see ninety, not be
+ * surprised by two more renewals of a gift they had forgotten about.
+ */
+export function creditToSpend(input: {
+  readonly credit: Credit;
+  readonly subscription: Subscription;
+  readonly nowIso: string;
+}): number {
+  const balance = creditBalance(input.credit);
+  if (balance === 0) return 0;
+
+  const covered =
+    input.subscription.plan !== 'free' &&
+    ((input.subscription.expiresAt !== null &&
+      Date.parse(input.subscription.expiresAt) > Date.parse(input.nowIso)) ||
+      input.subscription.inGracePeriod === true);
+
+  return covered ? 0 : balance;
+}
+
 export type ReferralRefusal =
   | 'unknown-code'
   | 'your-own-code'

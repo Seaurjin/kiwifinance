@@ -128,6 +128,19 @@ export interface AccountStatus {
     readonly maxDays: number;
     /** Whether this account has already used somebody else's code. */
     readonly claimed: boolean;
+    /** Referred friends who went on to pay. */
+    readonly payingFriends: number;
+    /** Days of Plus one paying friend is worth. */
+    readonly monthDays: number;
+    readonly monthMaxDays: number;
+    /**
+     * Granted and not yet spent.
+     *
+     * Non-zero when a month was earned while this account was itself paying:
+     * the days are held rather than applied, because trial time underneath a
+     * live subscription would expire unused.
+     */
+    readonly heldDays: number;
   };
   /**
    * Which arm this account is in, per experiment, decided by the server.

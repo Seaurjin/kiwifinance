@@ -63,8 +63,8 @@ export function Referral({
       <h2>Invite someone</h2>
 
       <p className="note">
-        You both get {referral.days} days added to your trial. Your code is{' '}
-        <strong>{referral.code}</strong>.
+        You both get {referral.days} days added to your trial. If they go on to subscribe, you get
+        another {referral.monthDays} days of Plus. Your code is <strong>{referral.code}</strong>.
       </p>
 
       <div className="danger-actions">
@@ -80,6 +80,27 @@ export function Referral({
           {referral.daysEarned >= referral.maxDays
             ? `, which is the ${referral.maxDays}-day maximum. Your link still works.`
             : '.'}
+        </p>
+      )}
+
+      {referral.payingFriends > 0 && (
+        <p className="note">
+          {referral.payingFriends}{' '}
+          {referral.payingFriends === 1 ? 'of them subscribed' : 'of them subscribed'} — that is{' '}
+          {referral.payingFriends * referral.monthDays} more days of Plus.
+        </p>
+      )}
+
+      {/*
+        Held days are days we owe but have not applied, which happens when a
+        month is earned while this account is itself subscribed. Saying so is
+        not optional: an unexplained zero where somebody expected a reward is
+        a support ticket, and "we gave you nothing" is what it looks like.
+      */}
+      {referral.heldDays > 0 && (
+        <p className="note">
+          {referral.heldDays} days of Plus are waiting for you. They start the day your
+          subscription ends, so none of them go to waste.
         </p>
       )}
 
