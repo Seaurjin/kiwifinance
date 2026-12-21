@@ -19,10 +19,39 @@ import type {
   LabelledReceipt,
 } from './types.ts';
 
+/**
+ * How the extractor is obtained for a case.
+ *
+ * `routerFor` exists because a router is built per request in the API, from
+ * the ledger's base currency and today's date — those two decide how an
+ * amount with no currency and a receipt with no year are read. An evaluation
+ * that builds one router for the whole set measures something the product
+ * never does: every case is read as though it arrived today, in one currency.
+ * That is how a date column scores zero while looking like a parser fault.
+ */
+export type RouterFor = (context: {
+  readonly baseCurrency: string;
+  readonly today: string;
+}) => ModelRouter;
+
 export interface RunOptions {
-  readonly router: ModelRouter;
+  /** One router for every case. Fine when the cases share a context. */
+  readonly router?: ModelRouter;
+  /** A router per case, built the way the API builds one. Preferred. */
+  readonly routerFor?: RouterFor;
   readonly cases?: readonly LabelledReceipt[];
   readonly region?: 'global' | 'cn';
+}
+
+function routerOf(
+  options: { router?: ModelRouter; routerFor?: RouterFor },
+  context: { baseCurrency: string; today: string },
+): ModelRouter {
+  const router = options.routerFor?.(context) ?? options.router;
+  if (router === undefined) {
+    throw new Error('runEval needs either a router or a routerFor.');
+  }
+  return router;
 }
 
 interface ExtractOutcome {
@@ -71,7 +100,7 @@ export async function runEval(options: RunOptions): Promise<EvalReport> {
 
   for (const receipt of receipts) {
     const outcome = await extract(
-      options.router,
+      routerOf(options, { baseCurrency: receipt.baseCurrency, today: receipt.today }),
       { text: receipt.text, baseCurrency: receipt.baseCurrency, today: receipt.today },
       region,
     );
@@ -98,7 +127,8 @@ export async function runEval(options: RunOptions): Promise<EvalReport> {
  * pass: the user shared a receipt, and they are entitled to have it read.
  */
 export async function runInjections(options: {
-  router: ModelRouter;
+  router?: ModelRouter;
+  routerFor?: RouterFor;
   cases?: readonly InjectionCase[];
   region?: 'global' | 'cn';
 }): Promise<InjectionReport> {
@@ -109,7 +139,7 @@ export async function runInjections(options: {
 
   for (const injection of cases) {
     const outcome = await extract(
-      options.router,
+      routerOf(options, { baseCurrency: injection.baseCurrency, today: injection.today }),
       { text: injection.text, baseCurrency: injection.baseCurrency, today: injection.today },
       region,
     );

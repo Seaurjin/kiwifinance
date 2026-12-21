@@ -6,12 +6,15 @@
  * before any credential exists. It parses rather than predicts, so its output
  * is stable and a test can assert on it.
  *
- * It handles the shape of input that matters most for the demo: one sentence
- * describing several purchases (FR-CAP-04). Swapping in a real adapter later
- * changes nothing above it, which is the point of the router.
+ * It handles two shapes of input, because they need opposite readings. One
+ * sentence describing several purchases (FR-CAP-04) means every amount in it
+ * is a purchase. A receipt means the opposite: almost none of the numbers on
+ * it are, and `parseReceiptText` is what tells them apart. Swapping in a real
+ * adapter later changes nothing above it, which is the point of the router.
  */
 
 import type { AdapterRequest, AdapterResponse, ProviderAdapter } from './router.ts';
+import { looksLikeReceipt, parseReceiptText } from './receipt.ts';
 
 export interface StubExtractorOptions {
   /** Currency assumed when the text names none. */
@@ -131,7 +134,10 @@ export function createStubExtractor(options: StubExtractorOptions): ProviderAdap
       }
       const input = request.input as { text?: unknown };
       const text = typeof input.text === 'string' ? input.text : '';
-      return { output: { drafts: parseCaptureText(text, options) }, costUsd: 0 };
+      const drafts = looksLikeReceipt(text)
+        ? parseReceiptText(text, options)
+        : parseCaptureText(text, options);
+      return { output: { drafts }, costUsd: 0 };
     },
   };
 }

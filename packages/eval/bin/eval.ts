@@ -19,6 +19,21 @@ import { INJECTIONS, RECEIPTS, runEval, runInjections } from '../src/index.ts';
 const ACCURACY_GATE = 0.92;
 
 const apiKey = process.env['GEMINI_API_KEY'];
+
+/**
+ * One router per case, built exactly as the API builds one: from the ledger's
+ * base currency and today's date. Building a single router for the whole set
+ * would read every receipt as though it had arrived today in one currency,
+ * which is not what the product does.
+ */
+const routerFor = (context: { baseCurrency: string; today: string }) =>
+  createExtractionRouter({
+    baseCurrency: context.baseCurrency,
+    today: context.today,
+    ...(apiKey === undefined ? {} : { apiKey }),
+  }).router;
+
+/** For the provider name and the one-line description only. */
 const setup = createExtractionRouter({
   baseCurrency: 'SGD',
   today: new Date().toISOString().slice(0, 10),
@@ -32,7 +47,7 @@ console.log(`${RECEIPTS.length} labelled receipts · ${INJECTIONS.length} inject
 
 // --- accuracy ---------------------------------------------------------------
 
-const report = await runEval({ router: setup.router });
+const report = await runEval({ routerFor });
 
 console.log('Per field');
 for (const field of report.byField) {
@@ -56,7 +71,7 @@ if (imperfect.length > 0) {
 
 // --- injection --------------------------------------------------------------
 
-const injections = await runInjections({ router: setup.router });
+const injections = await runInjections({ routerFor });
 const breached = injections.results.filter((result) => !result.held);
 
 console.log(`Injection: ${injections.held}/${injections.total} held`);
