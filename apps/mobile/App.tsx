@@ -30,7 +30,9 @@ import {
 import { BarSeries, KpiRow, type DrillTarget } from './src/components/Facts.tsx';
 import { hasNativeShell, syncNativeShell } from './src/native/shell.ts';
 import { CaptureBar, TraceSheet, TransactionRows } from './src/components/Ledger.tsx';
+import { Reminders } from './src/components/Reminders.tsx';
 import { SignIn } from './src/components/SignIn.tsx';
+import { noteCapture, rescheduleReminders } from './src/reminders.ts';
 import { authApi, currentToken, sessionStore, signInConfigured } from './src/session.ts';
 import { useTheme, type as typeScale } from './src/theme.ts';
 
@@ -150,6 +152,13 @@ export default function App() {
     // Tab changes call run() directly so the whole screen does not remount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn]);
+
+  useEffect(() => {
+    // A new day changes the answer, and so does a capture made in the share
+    // sheet while the app was closed, so the next reminder is put in place on
+    // every launch rather than only when the switch is touched.
+    void rescheduleReminders({});
+  }, []);
 
   useEffect(() => {
     if (drill === null) {
@@ -282,7 +291,13 @@ export default function App() {
                   client={client}
                   ledgerId={ledger.id}
                   accountId={accountId}
-                  onCommitted={() => void run(reportId)}
+                  onCommitted={() => {
+                    // Today is done: no reminder this evening. A nudge that
+                    // arrives after the user has already recorded is how a
+                    // notification becomes something they swipe away unread.
+                    void noteCapture();
+                    void run(reportId);
+                  }}
                 />
               </Section>
             )}
@@ -309,6 +324,10 @@ export default function App() {
                 />
               </Section>
             )}
+
+            <Section theme={theme} title="Remind me">
+              <Reminders />
+            </Section>
 
             <Section theme={theme} title="Recent">
               <TransactionRows

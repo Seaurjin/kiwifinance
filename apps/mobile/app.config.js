@@ -49,6 +49,17 @@ module.exports = {
       // expo-secure-store asks for the Keychain; the session's refresh token
       // is a long-lived credential and this is a finance app.
       'expo-secure-store',
+      // Local notifications only — a daily nudge decided on the device. No
+      // push certificate, no Apple push key, and no server that has to know
+      // when it is evening where the user is.
+      [
+        'expo-notifications',
+        {
+          // The default sound is for something that needs answering now. A
+          // reminder to record a coffee is not that.
+          sounds: [],
+        },
+      ],
     ],
   },
 };
