@@ -65,7 +65,26 @@ iPhone 上必须走 Apple。网页上不必，而且：
 - 推荐人到顶之后，**码还继续工作**，被推荐的人照样拿 14 天 —— 分享的人不该发现自己的链接悄悄失效了
 - 和等候名单**共用一个码池**：一个码不能因为走哪条路由而意味着两个不同的东西
 
-## 6. 等 Dave 的事项
+## 6. 四个 Payment Link 的确切规格
+
+价格必须和 `packages/pricing/src/plans.ts` 一致，否则 iPhone 和网页会对同一个档位报不同的价。
+
+| # | 产品名 | 价格 | 周期 |
+|---|---|---|---|
+| 1 | Kiwi Plus (monthly) | USD 7.99 | 每 1 个月 |
+| 2 | Kiwi Plus (yearly) | USD 59.99 | 每 1 年 |
+| 3 | Kiwi Pro (monthly) | USD 14.99 | 每 1 个月 |
+| 4 | Kiwi Pro (yearly) | USD 119.99 | 每 1 年 |
+
+每个 link：**订阅制**、**USD**、**免费试用关掉**（14 天试用是服务端发放和计时的，Stripe 再开一个就是两个打架的时钟）、数量不可调、metadata 不需要、跳转地址不用配。
+
+**账号 id 不用你管** —— `GET /api/billing/checkout` 返回的就是 link 加上 `?client_reference_id=<账号 id>`。
+
+**档位是 webhook 给的，永远不是跳转给的。** 靠跳转发档位，等于谁会打那个 URL 谁就有 Pro。
+
+逐步操作和验证命令在 [`16-railway-variables.md`](./16-railway-variables.md) 第 4 节。
+
+## 7. 等 Dave 的事项
 
 | # | 事项 | 为什么卡 |
 |---|---|---|
