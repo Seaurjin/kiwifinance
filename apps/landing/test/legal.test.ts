@@ -92,6 +92,35 @@ describe('a draft', () => {
     expect(html).toContain(ENTITY);
     expect(html).toContain('QubitRise Limited');
   });
+
+  it('no longer counts the governing law as undecided', () => {
+    expect(DECISIONS.map((decision) => decision.placeholder)).not.toContain('JURISDICTION');
+    expect(unmadeDecisions(TERMS)).not.toContain('[[JURISDICTION]]');
+  });
+
+  it('still counts the address as undecided, because only its text is settled', () => {
+    // Which address was answered — the registered one — but nobody has typed
+    // it out, and an address that is almost right is worse than a blank: a
+    // blank cannot send a statutory notice somewhere nobody reads.
+    expect(unmadeDecisions(TERMS)).toContain('[[ADDRESS]]');
+  });
+});
+
+describe('the governing law', () => {
+  const html = legalHtml(TERMS);
+
+  it('names Hong Kong law rather than a blank', () => {
+    expect(html).toContain('governed by the law of Hong Kong');
+    expect(html).not.toContain('[[JURISDICTION]]');
+    expect(html).not.toContain('>JURISDICTION<');
+  });
+
+  it('does not stop there, because several consumer protections override it', () => {
+    // A clause naming Hong Kong law and nothing else is unenforceable against
+    // exactly the users the first market is made of.
+    expect(html).toMatch(/consumer resident elsewhere/);
+    expect(html).toMatch(/may sue where you live/);
+  });
 });
 
 describe('in force', () => {

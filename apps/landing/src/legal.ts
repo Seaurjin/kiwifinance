@@ -38,6 +38,20 @@ import { BRAND } from '@kiwi/brand';
  */
 export const ENTITY = 'QubitRise Limited, a company registered in Hong Kong';
 
+/**
+ * Whose law governs the terms, and whose courts hear a dispute.
+ *
+ * Hong Kong, which follows from where the company is registered rather than
+ * from where the users are. Settled, so it is a constant rather than a blank.
+ *
+ * It does *not* decide what a consumer in the UK or the EU is entitled to.
+ * Several of those protections override whatever a contract says, whichever
+ * law it picks, and the clause that cites this says so — naming Hong Kong law
+ * and stopping there would be a term that is unenforceable against exactly
+ * the users the first market is made of.
+ */
+export const JURISDICTION = 'Hong Kong';
+
 export type LegalStatus = 'draft' | 'in-force';
 
 /**
@@ -59,19 +73,19 @@ export interface Decision {
 
 export const DECISIONS: readonly Decision[] = [
   {
-    placeholder: 'JURISDICTION',
-    what: "Which country's law governs the terms, and whose courts hear a dispute.",
-    why: 'Follows from where the company is registered, not from where the users are. It also decides which consumer-protection rules override whatever the terms say — in the UK and EU, several of them do.',
-  },
-  {
     placeholder: 'CONTACT',
     what: 'The address a privacy request, a complaint or a deletion request goes to.',
     why: 'It has to be a real inbox somebody reads within a month: that is the statutory deadline for a subject access request under the UK GDPR and the GDPR both.',
   },
   {
     placeholder: 'ADDRESS',
-    what: 'A postal address.',
-    why: 'Apple asks for one, and a commercial sender needs one in the footer of its mail in the US under CAN-SPAM.',
+    // Which address is settled — the company's registered address in Hong
+    // Kong. What is missing is only the literal text of it, which nobody has
+    // typed out yet. It stays a placeholder rather than becoming a guess: an
+    // address that is almost right is worse than a blank, because a blank
+    // cannot send a statutory notice somewhere nobody reads.
+    what: "The company's registered address in Hong Kong, written out in full.",
+    why: 'Apple asks for one, and a commercial sender needs one in the footer of its mail in the US under CAN-SPAM. Decided; the exact text is still to be typed out.',
   },
 ];
 
@@ -312,7 +326,7 @@ export const TERMS: LegalDocument = {
       heading: 'Changes, and the law that applies',
       body: [
         'These terms can change. A material change is announced in the app before it takes effect, and continuing to use the service afterwards accepts it.',
-        'The agreement is governed by the law of [[JURISDICTION]], whose courts have jurisdiction — except that if you are a consumer resident elsewhere, you keep the protections of your own country\'s law and may sue where you live.',
+        `The agreement is governed by the law of ${JURISDICTION}, whose courts have jurisdiction — except that if you are a consumer resident elsewhere, you keep the protections of your own country's law and may sue where you live.`,
         `Questions: [[CONTACT]]. [[ADDRESS]]`,
       ],
     },
