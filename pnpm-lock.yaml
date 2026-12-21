@@ -90,6 +90,9 @@ importers:
       '@kiwi/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
+      '@kiwi/trip':
+        specifier: workspace:*
+        version: link:../../packages/trip
       fastify:
         specifier: ^5.2.0
         version: 5.12.5
@@ -387,6 +390,15 @@ importers:
         version: link:../ledger
 
   packages/telemetry: {}
+
+  packages/trip:
+    dependencies:
+      '@kiwi/core':
+        specifier: workspace:*
+        version: link:../core
+      '@kiwi/metrics':
+        specifier: workspace:*
+        version: link:../metrics
 
 packages:
 

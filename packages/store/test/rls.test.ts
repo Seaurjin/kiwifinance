@@ -64,10 +64,15 @@ const tables = [...sql.matchAll(/create table if not exists (\w+)/g)].map((match
  * read by one route behind an admin secret. A client that could write to it
  * could inflate every number the operator makes decisions on.
  *
- * `referral_payout` and `referral_credit` are the last two, and they are the
- * clearest case in the file: one records that a reward has been granted and
- * the other *is* the reward, in days. A client that could insert into either
- * could grant itself a year of Plus without paying for it.
+ * `referral_payout` and `referral_credit`: one records that a reward has been
+ * granted and the other *is* the reward, in days. A client that could insert
+ * into either could grant itself a year of Plus without paying for it.
+ *
+ * `trip_share` is the last and the odd one, because it is the only row in the
+ * database designed to be read by somebody with no account. It is still
+ * deny-all: the public route looks a single row up by its token, and a client
+ * that could select from the table could enumerate every shared card in the
+ * product, while one that could insert could publish somebody else's ledger.
  */
 const DENY_ALL = new Set([
   'waitlist',
@@ -79,6 +84,7 @@ const DENY_ALL = new Set([
   'referral_claim',
   'referral_payout',
   'referral_credit',
+  'trip_share',
   'funnel_step',
 ]);
 
@@ -107,6 +113,7 @@ describe('the Postgres schema', () => {
         'referral_claim',
         'referral_payout',
         'referral_credit',
+        'trip_share',
         'funnel_step',
       ]),
     );

@@ -25,6 +25,7 @@
     "@kiwi/storage": "workspace:*",
     "@kiwi/store": "workspace:*",
     "@kiwi/telemetry": "workspace:*",
+    "@kiwi/trip": "workspace:*",
     "fastify": "^5.2.0",
     "@kiwi/pricing": "workspace:*"
   }

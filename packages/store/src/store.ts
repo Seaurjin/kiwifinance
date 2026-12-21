@@ -183,6 +183,28 @@ export interface TransactionQuery {
   offset?: number;
 }
 
+/**
+ * A stored trip share.
+ *
+ * Holds a period and four booleans, never a computed figure: the report is
+ * recomputed from the ledger on every read, so a shared card cannot outlive a
+ * correction to the transactions behind it.
+ */
+export interface TripShareRow {
+  readonly token: string;
+  readonly userId: string;
+  readonly ledgerId: string;
+  readonly name: string;
+  readonly from: string;
+  readonly to: string;
+  readonly showTitle: boolean;
+  readonly showDates: boolean;
+  readonly showMerchants: boolean;
+  readonly showCategories: boolean;
+  readonly createdAt: string;
+  readonly revokedAt: string | null;
+}
+
 export interface WaitlistEntry {
   readonly id: string;
   readonly email: string;
@@ -1170,6 +1192,10 @@ export class LedgerStore {
     // that reward has already been granted to another account, and deleting
     // the row that says so would let a redelivered webhook grant it twice.
     this.#db.prepare(`DELETE FROM referral_payout WHERE referrer_user_id = ?`).run(userId);
+    // Every link they published stops resolving. This one is a hard delete
+    // rather than a revoke: a revoked row exists so its owner can see that
+    // they shared something, and after a deletion there is no owner to see it.
+    this.#db.prepare(`DELETE FROM trip_share WHERE user_id = ?`).run(userId);
 
     return { ledgers: ledgerIds.length, transactions, savedReports };
   }
@@ -1421,6 +1447,111 @@ export class LedgerStore {
         `UPDATE referral_credit SET spent = MIN(granted, spent + ?) WHERE user_id = ?`,
       )
       .run(days, userId);
+  }
+
+  // -------------------------------------------------------------------------
+  // Shared trip cards
+  //
+  // The one row in this database meant to be read by somebody with no
+  // account. See the schema for why the token is the primary key and why the
+  // row holds a period rather than a report.
+  // -------------------------------------------------------------------------
+
+  /**
+   * Stores a share, under a token the caller generated.
+   *
+   * The token comes in rather than being made here because it has to be
+   * unguessable, and unguessable is a job for `node:crypto` in the server
+   * rather than for this file, which has no business deciding how much
+   * entropy a public URL needs.
+   */
+  createTripShare(share: {
+    token: string;
+    userId: string;
+    ledgerId: string;
+    name: string;
+    from: string;
+    to: string;
+    showTitle: boolean;
+    showDates: boolean;
+    showMerchants: boolean;
+    showCategories: boolean;
+  }): void {
+    this.#db
+      .prepare(
+        `INSERT INTO trip_share
+           (token, user_id, ledger_id, name, from_date, to_date,
+            show_title, show_dates, show_merchants, show_categories, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        share.token,
+        share.userId,
+        share.ledgerId,
+        share.name,
+        share.from,
+        share.to,
+        share.showTitle ? 1 : 0,
+        share.showDates ? 1 : 0,
+        share.showMerchants ? 1 : 0,
+        share.showCategories ? 1 : 0,
+        this.#now(),
+      );
+  }
+
+  /**
+   * A share by its token, or null — including when it has been revoked.
+   *
+   * A revoked share reads as absent rather than as revoked. Telling a caller
+   * "this link existed and was withdrawn" is a fact about the person who
+   * withdrew it, offered to whoever still has the URL.
+   */
+  tripShare(token: string): TripShareRow | null {
+    const row = this.#db
+      .prepare(`SELECT * FROM trip_share WHERE token = ? AND revoked_at IS NULL`)
+      .get(token) as Row | undefined;
+    return row === undefined ? null : this.#rowToTripShare(row);
+  }
+
+  /** Every share this account has made, revoked ones included. */
+  tripSharesOf(userId: string): TripShareRow[] {
+    const rows = this.#db
+      .prepare(`SELECT * FROM trip_share WHERE user_id = ? ORDER BY created_at DESC`)
+      .all(userId) as Row[];
+    return rows.map((row) => this.#rowToTripShare(row));
+  }
+
+  /**
+   * Withdraws a share, if it belongs to this account.
+   *
+   * Scoped to the owner in the statement rather than checked before it: a
+   * check and a write are two steps, and the one that matters is the write.
+   */
+  revokeTripShare(userId: string, token: string): boolean {
+    const result = this.#db
+      .prepare(
+        `UPDATE trip_share SET revoked_at = ?
+          WHERE token = ? AND user_id = ? AND revoked_at IS NULL`,
+      )
+      .run(this.#now(), token, userId) as { changes?: number | bigint };
+    return Number(result.changes ?? 0) > 0;
+  }
+
+  #rowToTripShare(row: Row): TripShareRow {
+    return {
+      token: str(row['token']),
+      userId: str(row['user_id']),
+      ledgerId: str(row['ledger_id']),
+      name: str(row['name']),
+      from: str(row['from_date']),
+      to: str(row['to_date']),
+      showTitle: Number(row['show_title']) === 1,
+      showDates: Number(row['show_dates']) === 1,
+      showMerchants: Number(row['show_merchants']) === 1,
+      showCategories: Number(row['show_categories']) === 1,
+      createdAt: str(row['created_at']),
+      revokedAt: nullableStr(row['revoked_at']),
+    };
   }
 
   // -------------------------------------------------------------------------

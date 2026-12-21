@@ -509,6 +509,31 @@ create table if not exists referral_credit (
 alter table referral_credit enable row level security;
 alter table referral_credit force row level security;
 
+-- A shared trip card; see the SQLite schema for why the token is the primary
+-- key and why the row holds a period rather than a report. Deny-all: it is
+-- read by one public route that looks a row up by its token, and a client
+-- that could select from the table could enumerate every shared card in the
+-- product. A client that could insert could publish somebody else's ledger.
+create table if not exists trip_share (
+  token      text primary key,
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  ledger_id  uuid not null references ledger(id) on delete cascade,
+  name       text not null,
+  from_date  date not null,
+  to_date    date not null,
+  show_title      boolean not null default false,
+  show_dates      boolean not null default false,
+  show_merchants  boolean not null default false,
+  show_categories boolean not null default false,
+  created_at timestamptz not null default now(),
+  revoked_at timestamptz
+);
+
+create index if not exists trip_share_owner on trip_share(user_id);
+
+alter table trip_share enable row level security;
+alter table trip_share force row level security;
+
 -- How far each account got; see the SQLite schema for the shape and why it is
 -- that shape. Deny-all: it is the operator's view of the product, written by
 -- the API and read by one route behind an admin secret. No client has any

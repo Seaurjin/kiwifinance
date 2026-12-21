@@ -31,6 +31,7 @@
       "@kiwi/eval": ["packages/eval/src/index.ts"],
       "@kiwi/experiments": ["packages/experiments/src/index.ts"],
       "@kiwi/funnel": ["packages/funnel/src/index.ts"],
+      "@kiwi/trip": ["packages/trip/src/index.ts"],
       "@kiwi/ledger": ["packages/ledger/src/index.ts"],
       "@kiwi/mcp/route": ["apps/mcp/src/route.ts"],
       "@kiwi/metrics": ["packages/metrics/src/index.ts"],

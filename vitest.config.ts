@@ -20,6 +20,7 @@ export default defineConfig({
       '@kiwi/eval': pkg('eval'),
       '@kiwi/experiments': pkg('experiments'),
       '@kiwi/funnel': pkg('funnel'),
+      '@kiwi/trip': pkg('trip'),
       '@kiwi/ledger': pkg('ledger'),
       '@kiwi/mcp/route': fileURLToPath(new URL('./apps/mcp/src/route.ts', import.meta.url)),
       '@kiwi/metrics': pkg('metrics'),

@@ -73,6 +73,19 @@ function discovery(): Plugin {
         }),
       });
 
+      // The page behind a shared trip link. Also out of the sitemap and the
+      // footer: these URLs are sent to a handful of people on purpose, and a
+      // crawler that indexed one would be publishing it.
+      const { tripHtml } = await import('./src/trip.ts');
+      this.emitFile({
+        type: 'asset',
+        fileName: 't/index.html',
+        source: tripHtml({
+          apiUrl: process.env['VITE_API_URL'] ?? '',
+          stylesheets: options.stylesheets,
+        }),
+      });
+
       // The privacy policy has to be at a URL that resolves before App Store
       // review will look at a build. While LEGAL_STATUS is 'draft' these carry
       // a banner and a noindex, and they stay out of the sitemap and the

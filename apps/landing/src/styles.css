@@ -356,3 +356,17 @@ mark.todo {
   font-size: 0.85em;
   padding: 0 4px;
 }
+
+/* The frame around a shared trip card.
+   The card is an SVG from the API at a fixed 600px width; it scales down on a
+   phone and never up past its own width, where it would be soft. */
+.trip-frame {
+  margin: 0 0 1.25rem;
+}
+
+.trip-card {
+  display: block;
+  width: 100%;
+  max-width: 600px;
+  height: auto;
+}

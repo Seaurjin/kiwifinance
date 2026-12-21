@@ -1,0 +1,14 @@
+{
+  "name": "@kiwi/trip",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A trip's spending, shaped for sharing and redacted before it leaves",
+  "dependencies": {
+    "@kiwi/core": "workspace:*",
+    "@kiwi/metrics": "workspace:*"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

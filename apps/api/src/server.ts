@@ -7,7 +7,7 @@
  * from @kiwi/metrics through a report spec.
  */
 
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import cors from '@fastify/cors';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import {
@@ -19,6 +19,7 @@ import {
 } from '@kiwi/auth';
 import {
   isCurrencyCode,
+  isIsoDate,
   minorUnitsPerMajor,
   period as makePeriod,
   monthOf,
@@ -26,7 +27,7 @@ import {
   type IsoDate,
 } from '@kiwi/core';
 import { LedgerInvariantError, type Transaction } from '@kiwi/ledger';
-import { defaultRegistry } from '@kiwi/metrics';
+import { defaultRegistry, runMetrics } from '@kiwi/metrics';
 import {
   createBudgetGuard,
   createExtractionRouter,
@@ -89,6 +90,16 @@ import {
 } from '@kiwi/experiments';
 import { funnelRows, median, tally, type FunnelStep } from '@kiwi/funnel';
 import {
+  FULL_DETAIL,
+  TRIP_METRICS,
+  shareOptions,
+  tripReport,
+  tripSvg,
+  tripText,
+  whatThisReveals,
+  type ShareOptions,
+} from '@kiwi/trip';
+import {
   accountDeleted,
   senderFromEnv,
   waitlistConfirmation,
@@ -137,6 +148,21 @@ declare module 'fastify' {
  * way to read the list back.
  */
 const PUBLIC_PATHS = new Set(['/health', '/api/waitlist']);
+
+/**
+ * The one read a stranger may make: a shared trip card, by its token.
+ *
+ * A prefix rather than an exact path, because the token is in the URL. That
+ * is the whole of the access control, so the token is 32 URL-safe characters
+ * from `randomBytes` — not a short code like a referral, which exists to be
+ * typed out loud and is short enough to guess.
+ *
+ * What it can serve is bounded by the row, not by the route: a share row
+ * holds a ledger, a period and four booleans, and the report is recomputed
+ * and redacted on every read. There is no route that lists shares, so a token
+ * is not a way in to anything except the one card it names.
+ */
+const SHARED_TRIP_PREFIX = '/api/shared/trip/';
 
 /**
  * Routes that carry an operator secret rather than a user.
@@ -369,7 +395,10 @@ export function buildServer(options: ServerOptions): FastifyInstance {
       request.method === 'OPTIONS' ||
       PUBLIC_PATHS.has(path) ||
       OPERATOR_PATHS.has(path) ||
-      path.startsWith('/api/waitlist/')
+      path.startsWith('/api/waitlist/') ||
+      // Read-only, and only ever one row, found by a token that is the whole
+      // of the access control. Revoking is a different route and needs a user.
+      (request.method === 'GET' && path.startsWith(SHARED_TRIP_PREFIX))
     ) {
       return;
     }
@@ -898,6 +927,228 @@ export function buildServer(options: ServerOptions): FastifyInstance {
         today: options.today(),
       });
       return { factSet };
+    },
+  );
+
+  // -------------------------------------------------------------------------
+  // Trips, and the cards people share
+  // -------------------------------------------------------------------------
+
+  /**
+   * Parses the body of a trip request.
+   *
+   * Returns a message rather than throwing, because every failure here is
+   * something the person typed and can fix, and a 400 that says which field
+   * is wrong is the difference between a correction and a support message.
+   */
+  function readTrip(body: {
+    name?: unknown;
+    from?: unknown;
+    to?: unknown;
+    show?: ShareOptions;
+  } | undefined): { name: string; from: IsoDate; to: IsoDate; show: ShareOptions } | string {
+    const from = String(body?.from ?? '');
+    const to = String(body?.to ?? '');
+    if (!isIsoDate(from) || !isIsoDate(to)) {
+      return 'Send "from" and "to" as calendar dates, YYYY-MM-DD.';
+    }
+    if (from > to) return 'The trip ends before it starts.';
+    // A century of trip is not a trip, and recomputing one on every read of a
+    // public URL is a way to make the server do arbitrary work for a stranger.
+    const days = (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1;
+    if (days > 366) return 'A trip can be at most a year.';
+
+    const name = String(body?.name ?? '').trim().slice(0, 80);
+    if (name === '') return 'Give the trip a name.';
+
+    return { name, from, to, show: body?.show ?? {} };
+  }
+
+  /** Runs the trip metrics over a period and shapes the card. */
+  function cardFor(input: {
+    ledgerId: string;
+    name: string;
+    from: IsoDate;
+    to: IsoDate;
+    show: ShareOptions;
+  }) {
+    const trip = { name: input.name, period: makePeriod(input.from, input.to) };
+    const resolved = shareOptions(input.show);
+
+    // Merchants are only computed when they are allowed out. Not an
+    // optimisation: a figure that is never asked for is a figure that cannot
+    // be left in a response by a later edit.
+    const metrics = resolved.merchants ? [...TRIP_METRICS, 'top_merchants'] : [...TRIP_METRICS];
+
+    const facts = runMetrics(metrics, {
+      snapshot: store.loadSnapshot(input.ledgerId),
+      period: trip.period,
+      today: options.today(),
+    });
+
+    return tripReport({ trip, facts, options: resolved });
+  }
+
+  /**
+   * A trip, for the person whose ledger it is.
+   *
+   * Full detail, because it is their own screen and withholding their own
+   * merchants from them would be theatre. The redaction is about what leaves.
+   */
+  app.post<{ Params: LedgerParams; Body: Parameters<typeof readTrip>[0] }>(
+    '/api/ledgers/:ledgerId/trip',
+    async (request, reply) => {
+      requireLedger(request.params.ledgerId, request);
+      const parsed = readTrip(request.body);
+      if (typeof parsed === 'string') {
+        return reply.status(400).send({ error: 'invalid_trip', message: parsed });
+      }
+
+      const report = cardFor({ ledgerId: request.params.ledgerId, ...parsed, show: FULL_DETAIL });
+      return { report, text: tripText(report) };
+    },
+  );
+
+  /**
+   * Publishes a card at a URL anybody can open.
+   *
+   * The response carries `reveals`: one plain sentence per thing the card
+   * discloses, computed from the options actually stored. A person is about to
+   * decide whether to post this, and "unsafe" is not a decision they can make
+   * — "it says your home was empty from the 3rd to the 11th" is.
+   */
+  app.post<{ Params: LedgerParams; Body: Parameters<typeof readTrip>[0] }>(
+    '/api/ledgers/:ledgerId/trip/share',
+    async (request, reply) => {
+      requireLedger(request.params.ledgerId, request);
+      const user = userOf(request);
+      const parsed = readTrip(request.body);
+      if (typeof parsed === 'string') {
+        return reply.status(400).send({ error: 'invalid_trip', message: parsed });
+      }
+
+      const resolved = shareOptions(parsed.show);
+      // 24 bytes, URL-safe: the token is the whole of the access control, so
+      // it is generated here rather than in the store, which has no business
+      // deciding how much entropy a public URL needs.
+      const token = randomBytes(24).toString('base64url');
+
+      store.createTripShare({
+        token,
+        userId: user.id,
+        ledgerId: request.params.ledgerId,
+        name: parsed.name,
+        from: parsed.from,
+        to: parsed.to,
+        showTitle: resolved.title,
+        showDates: resolved.dates,
+        showMerchants: resolved.merchants,
+        showCategories: resolved.categories,
+      });
+
+      const report = cardFor({ ledgerId: request.params.ledgerId, ...parsed });
+      void telemetry.capture('trip_shared', { ...resolved }, user.id);
+
+      return reply.status(201).send({
+        token,
+        // A query rather than a path segment, because the landing site is
+        // static: one built page reads the token, like /unsubscribe/ does.
+        url: `${siteUrl}/t/?c=${token}`,
+        card: `${siteUrl}/api/shared/trip/${token}.svg`,
+        reveals: whatThisReveals(report),
+        report,
+      });
+    },
+  );
+
+  /** Every card this account has published, revoked ones included. */
+  app.get('/api/trip/shares', async (request) => {
+    const user = userOf(request);
+    return {
+      shares: store.tripSharesOf(user.id).map((share) => ({
+        token: share.token,
+        name: share.name,
+        from: share.from,
+        to: share.to,
+        createdAt: share.createdAt,
+        revokedAt: share.revokedAt,
+        shows: {
+          title: share.showTitle,
+          dates: share.showDates,
+          merchants: share.showMerchants,
+          categories: share.showCategories,
+        },
+      })),
+    };
+  });
+
+  /**
+   * Withdraws a card.
+   *
+   * Reported as missing when it is not this account's, like everything else
+   * reached by an id that might not be yours.
+   */
+  app.delete<{ Params: { token: string } }>(
+    '/api/shared/trip/:token',
+    async (request, reply) => {
+      const user = userOf(request);
+      if (!store.revokeTripShare(user.id, request.params.token)) {
+        return reply.status(404).send({ error: 'not_found', message: 'No such shared card.' });
+      }
+      return { ok: true, revoked: request.params.token };
+    },
+  );
+
+  /**
+   * The public card.
+   *
+   * No user, no ledger id in the response, no transaction ids, and nothing the
+   * stored options did not allow. The figures are recomputed from the ledger
+   * on every read, so a card cannot outlive a correction to the transactions
+   * behind it — and a revoked one is reported as absent rather than as
+   * revoked, because "this existed and was withdrawn" is a fact about the
+   * person who withdrew it.
+   *
+   * `.svg` on the end serves the image. One route rather than two so that the
+   * token is resolved and the report is built in exactly one place: two
+   * resolutions is two chances for one of them to forget the redaction.
+   */
+  app.get<{ Params: { token: string } }>(
+    '/api/shared/trip/:token',
+    async (request, reply) => {
+      const asImage = request.params.token.endsWith('.svg');
+      const token = asImage ? request.params.token.slice(0, -4) : request.params.token;
+
+      const share = store.tripShare(token);
+      if (share === null) {
+        return reply.status(404).send({ error: 'not_found', message: 'No such shared card.' });
+      }
+
+      const report = cardFor({
+        ledgerId: share.ledgerId,
+        name: share.name,
+        from: share.from,
+        to: share.to,
+        show: {
+          title: share.showTitle,
+          dates: share.showDates,
+          merchants: share.showMerchants,
+          categories: share.showCategories,
+        },
+      });
+
+      // Cached briefly and privately. A shared card is posted into messaging
+      // apps that prefetch links, and a long public cache would keep serving a
+      // card after it was revoked.
+      void reply.header('cache-control', 'private, max-age=60');
+
+      if (asImage) {
+        return reply
+          .header('content-type', 'image/svg+xml; charset=utf-8')
+          .send(tripSvg(report, { brand: BRAND.domain }));
+      }
+
+      return { report, text: tripText(report) };
     },
   );
 

@@ -378,6 +378,41 @@ CREATE TABLE IF NOT EXISTS referral_payout (
 
 CREATE INDEX IF NOT EXISTS referral_payout_referrer ON referral_payout(referrer_user_id);
 
+-- ---------------------------------------------------------------------------
+-- A shared trip card.
+--
+-- The one row in this database designed to be read by somebody with no
+-- account, so its shape is the access control: the token is the primary key,
+-- there is no other way in, and what the row holds is a period and four
+-- booleans rather than any part of the report. The figures are recomputed
+-- from the ledger on every read, so a card cannot outlive a correction to the
+-- transactions behind it.
+--
+-- `revoked_at` rather than a delete, so that a person who revokes a link can
+-- still see that they shared one and when. A revoked row serves nothing.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS trip_share (
+  token      TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  ledger_id  TEXT NOT NULL,
+  -- What the person called it. Served only when show_title is 1.
+  name       TEXT NOT NULL,
+  from_date  TEXT NOT NULL,
+  to_date    TEXT NOT NULL,
+  -- One column each rather than a JSON blob: a boolean that governs what
+  -- leaves the building should be visible in a schema diff, and a typo in a
+  -- JSON key would silently read as false here and as true somewhere else.
+  show_title      INTEGER NOT NULL DEFAULT 0,
+  show_dates      INTEGER NOT NULL DEFAULT 0,
+  show_merchants  INTEGER NOT NULL DEFAULT 0,
+  show_categories INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS trip_share_owner ON trip_share(user_id);
+
 -- Days of Plus granted by Kiwi and not yet spent.
 --
 -- Held rather than applied immediately, because a referrer who is themselves
